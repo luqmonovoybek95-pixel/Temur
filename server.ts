@@ -1,7 +1,5 @@
-import express from 'express';
-import type { Request, Response, NextFunction } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
-import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 
@@ -11,7 +9,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '35mb' }));
 
 // In-memory persistent server state for admin items (seeded with initial data)
 interface ServerGroup {
@@ -279,7 +277,6 @@ app.delete('/api/groups/:id', requireAdmin, (req: Request, res: Response) => {
   });
 });
 
-app.use(express.json({ limit: '35mb' }));
 
 // Server in-memory materials store
 let serverMaterials: any[] = [];
@@ -380,23 +377,55 @@ app.get('/api/admin/audit-logs', requireAdmin, (_req: Request, res: Response) =>
   return res.json({ success: true, data: serverAuditLogs });
 });
 
+// SEO: Dynamic robots.txt and sitemap.xml using APP_URL or request host
+function resolveBaseUrl(req: Request): string {
+  const envUrl = process.env.APP_URL?.trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    return envUrl.replace(/\/+$/, '');
+  }
+  const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+  const host = req.get('host') || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+app.get('/robots.txt', (req: Request, res: Response) => {
+  const baseUrl = resolveBaseUrl(req);
+  res.type('text/plain');
+  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`);
+});
+
+app.get('/sitemap.xml', (req: Request, res: Response) => {
+  const baseUrl = resolveBaseUrl(req);
+  const lastMod = new Date().toISOString().slice(0, 10);
+  res.type('application/xml');
+  res.send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `  <url>\n` +
+      `    <loc>${baseUrl}/</loc>\n` +
+      `    <lastmod>${lastMod}</lastmod>\n` +
+      `    <changefreq>daily</changefreq>\n` +
+      `    <priority>1.0</priority>\n` +
+      `  </url>\n` +
+      `</urlset>\n`
+  );
+});
+
 // Mount Vite or Static Files
 async function startServer() {
-  const distPath = path.resolve(__dirname, 'dist');
-  const hasDist = fs.existsSync(distPath);
-  const isProduction = process.env.NODE_ENV === 'production' || hasDist;
+  const isProduction = process.env.NODE_ENV === 'production';
 
-  if (isProduction && hasDist) {
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(distPath, 'index.html'));
-    });
-  } else {
+  if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.resolve(__dirname, 'dist')));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+    });
   }
 
   app.listen(PORT, '0.0.0.0', () => {

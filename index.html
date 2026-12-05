@@ -2,20 +2,93 @@
 <html lang="uz">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi</title>
-    <meta name="description" content="Sirdaryo yuridik texnikumi uchun HEMIS tizimiga mos elektron ta'lim, dars jadvali, elektron jurnal, baholash va davomat platformasi." />
-    <meta property="og:title" content="Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi" />
-    <meta property="og:description" content="Sirdaryo yuridik texnikumi uchun HEMIS tizimiga mos elektron ta'lim, dars jadvali, elektron jurnal, baholash va davomat platformasi." />
+    <meta
+      name="description"
+      content="Sirdaryo yuridik texnikumi rasmiy elektron ta'lim portali: dars jadvali, elektron jurnal, baholash, davomat va test tizimi."
+    />
+    <meta
+      name="keywords"
+      content="Sirdaryo Yuridik Texnikumi, SYT HEMIS, elektron jurnal, dars jadvali, yuridik texnikum, Sirdaryo ta'lim, talaba kabineti, o'qituvchi kabineti"
+    />
+    <meta name="author" content="Sirdaryo Yuridik Texnikumi" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="theme-color" content="#0F172A" />
+
+    <!-- OpenGraph Social Cards -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="uz_UZ" />
+    <meta property="og:site_name" content="Sirdaryo Yuridik Texnikumi" />
+    <meta property="og:title" content="Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi" />
+    <meta
+      property="og:description"
+      content="Sirdaryo yuridik texnikumi rasmiy elektron ta'lim portali: dars jadvali, elektron jurnal, baholash, davomat va test tizimi."
+    />
+    <meta property="og:image" content="/syt-og-card.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="675" />
+    <meta property="og:image:alt" content="Sirdaryo Yuridik Texnikumi — Elektron Ta'lim va HEMIS Platformasi" />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi" />
+    <meta
+      name="twitter:description"
+      content="Sirdaryo yuridik texnikumi rasmiy elektron ta'lim portali: dars jadvali, elektron jurnal, baholash, davomat va test tizimi."
+    />
+    <meta name="twitter:image" content="/syt-og-card.jpg" />
+
     <link rel="icon" type="image/svg+xml" href="/syt-logo.svg" />
     <link rel="apple-touch-icon" href="/syt-logo.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <!-- Schema.org Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "EducationalOrganization",
+            "name": "Sirdaryo Yuridik Texnikumi",
+            "alternateName": "SYT Elektron Ta'lim Tizimi",
+            "description": "Sirdaryo yuridik texnikumi rasmiy elektron ta'lim, dars jadvali, elektron jurnal, baholash va davomat platformasi.",
+            "address": {
+              "@type": "PostalAddress",
+              "addressRegion": "Sirdaryo viloyati",
+              "addressLocality": "Guliston",
+              "addressCountry": "UZ"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "All",
+            "inLanguage": "uz",
+            "description": "Sirdaryo yuridik texnikumi uchun HEMIS tizimiga mos elektron ta'lim, dars jadvali, elektron jurnal, baholash, davomat va test tizimi.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "UZS"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 font-sans antialiased selection:bg-blue-600 selection:text-white">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:720px;margin:40px auto;padding:24px;font-family:sans-serif;">
+        <h1>Sirdaryo Yuridik Texnikumi — Elektron Ta'lim Tizimi</h1>
+        <p>Sirdaryo yuridik texnikumi rasmiy elektron ta'lim portali: dars jadvali, elektron jurnal, baholash, davomat, testlar va o'quv materiallari tizimi.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -65,3 +65,35 @@ Loyihada **Firestore Security Rules** (`/firestore.rules`) tayyorlangan.
 3. **"4. Firebase & Cloud Firestore integratsiyasi"** bo‘limidagi *"Firebase Cloud Firestore orqali sinxronlashni yoqish"* katakchasini belgilang.
 4. Firebase Console-dan olgan `apiKey` va `projectId` qiymatlarini kiriting va **"Sozlamalarni saqlash"** tugmasini bosing.
 5. Agar Firebase ulanmagan bo‘lsa ham, dastur **avtonom doimiy lokal xotira (localStorage/IndexedDB)** bilan to‘liq ishlaydi — sahifa yangilanganda ham ma’lumotlar yo‘qolmaydi!
+
+---
+
+## 5. Loyihani yuklab olish va o‘z kompyuteringizda ishga tushirish
+
+Loyihaning barcha fayllari (komponentlar, server, sozlamalar) bitta to‘liq **ZIP arxiv** formatida tayyorlangan.
+
+### 1-qadam: ZIP arxivni yuklab olish
+- **Tizim interfeysidan:** Admin paneli -> **Platforma sozlamalari** sahifasidagi *"Loyihaning to‘liq kodlari (ZIP Arxiv)"* blokidagi **"ZIP yuklab olish"** tugmasini bosing.
+- **To‘g‘ridan-to‘g‘ri havola:** `/download/project-zip` yoki `/sirdaryo-yuridik-texnikumi-app.zip`
+
+### 2-qadam: Arxivni ochish va paketlarni o‘rnatish
+Arxivni xohlagan papkaga chiqaring va terminalda quyidagi buyruqni bering:
+```bash
+# Arxiv papkasiga o'ting
+cd sirdaryo-yuridik-texnikumi-app
+
+# Kerakli paketlarni o'rnatish:
+npm install
+```
+
+### 3-qadam: Dasturni ishga tushirish
+```bash
+# Dasturni dasturchi (development) rejimida ishga tushirish:
+npm run dev
+
+# Yoki to'liq production rejimida ishga tushirish:
+npm run build
+npm start
+```
+Dastur avtomatik ravishda `http://localhost:3000` manzilida ishlaydi!
+

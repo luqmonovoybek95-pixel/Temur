@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sirdaryo Yuridik Texnikumi</string>
+    <string name="title_activity_main">Sirdaryo Yuridik Texnikumi</string>
+    <string name="package_name">uz.sirdaryo.yuridiktexnikumi</string>
+    <string name="custom_url_scheme">uz.sirdaryo.yuridiktexnikumi</string>
+</resources>

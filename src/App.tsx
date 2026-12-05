@@ -52,6 +52,36 @@ export default function App() {
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, [currentUser]);
 
+  // Dynamic canonical & OpenGraph URL resolution for search crawlers & link previews
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const origin = window.location.origin;
+    if (!origin.startsWith('http')) return;
+    const canonicalUrl = `${origin}${window.location.pathname}`;
+
+    let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.href = canonicalUrl;
+
+    const upsertMeta = (attr: 'property' | 'name', key: string, content: string) => {
+      let tag = document.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      tag.content = content;
+    };
+
+    upsertMeta('property', 'og:url', canonicalUrl);
+    upsertMeta('property', 'og:image', `${origin}/syt-og-card.jpg`);
+    upsertMeta('name', 'twitter:image', `${origin}/syt-og-card.jpg`);
+  }, []);
+
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = 'toast-' + Date.now();
     setToasts((prev) => [...prev, { id, text, type }]);

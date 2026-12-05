@@ -1,0 +1,13 @@
+{
+	"appId": "uz.sirdaryo.yuridiktexnikumi",
+	"appName": "Sirdaryo Yuridik Texnikumi",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	}
+}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AppSettings, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
-import { Settings, Save, RotateCcw, Database, ShieldCheck, Palette, Clock } from 'lucide-react';
+import { Settings, Save, RotateCcw, Database, ShieldCheck, Palette, Clock, Download, FileArchive, FileCode } from 'lucide-react';
 
 interface SettingsViewProps {
   onShowToast: ShowToastFn;
@@ -31,24 +31,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between no-print">
+      <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between no-print">
         <div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Settings className="w-5 h-5 text-blue-900" />
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+            <Settings className="w-5 h-5 text-blue-900 dark:text-blue-400" />
             <span>Platforma sozlamalari</span>
           </h2>
-          <p className="text-xs text-slate-500">
-            Dars vaqtlari, jadval ranglari ma’nosi, semestr hamda Firebase konfiguratsiyasi.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Dars vaqtlari, jadval ranglari ma’nosi, semestr hamda HTML / ZIP eksporti.
           </p>
         </div>
 
         <button
           onClick={handleResetData}
-          className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+          className="py-2 px-3 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-400 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
         >
           <RotateCcw className="w-4 h-4" />
           <span>Boshlang‘ich holatga qaytarish</span>
         </button>
+      </div>
+
+      {/* HTML & ZIP Code Export Card */}
+      <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 text-white p-5 rounded-2xl border border-blue-800/40 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-blue-600/30 border border-blue-400/30 flex items-center justify-center shrink-0">
+              <FileCode className="w-6 h-6 text-amber-300" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <span>Loyihani HTML va ZIP formatda yuklab olish</span>
+                <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-mono px-2 py-0.5 rounded-full border border-emerald-500/30">
+                  Faol
+                </span>
+              </h3>
+              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                Loyihani bitta mustaqil <strong>.html</strong> fayl sifatida (server yoki hech qanday o‘rnatishlarsiz to‘g‘ridan-to‘g‘ri brauzerda ochiladi) yoki to‘liq manba kodlari bilan <strong>.zip</strong> arxiv formatida yuklab olishingiz mumkin.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+            <a
+              href="/download/standalone-html"
+              download="sirdaryo-yuridik-texnikumi.html"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Bitta HTML yuklab olish (.html)</span>
+            </a>
+
+            <a
+              href="/download/project-zip"
+              download="sirdaryo-yuridik-texnikumi-app.zip"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 transition-all cursor-pointer"
+            >
+              <FileArchive className="w-4 h-4" />
+              <span>ZIP Arxiv (.zip)</span>
+            </a>
+          </div>
+        </div>
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
