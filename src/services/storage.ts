@@ -12,631 +12,849 @@ import {
   JournalLessonTopic,
   AuditLogItem,
   AppSettings,
-  UserRole,
   GroupMaterial,
   ImportantDateItem,
   TestItem,
   TestResultItem,
+  GeneratedCredential,
 } from '../types';
+import { INITIAL_SETTINGS } from './initialData';
+import { apiFetch } from './api';
 
-import {
-  INITIAL_SETTINGS,
-  INITIAL_GROUPS,
-  INITIAL_TEACHERS,
-  INITIAL_SUBJECTS,
-  INITIAL_STUDENTS,
-  INITIAL_USER_ACCOUNTS,
-  INITIAL_TIMETABLE,
-  INITIAL_GRADES,
-  INITIAL_ATTENDANCE,
-  INITIAL_HOMEWORKS,
-  INITIAL_ANNOUNCEMENTS,
-  INITIAL_TOPICS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_MATERIALS,
-  INITIAL_IMPORTANT_DATES,
-  INITIAL_TESTS,
-  INITIAL_TEST_RESULTS,
-} from './initialData';
+interface SyncStore {
+  texnikumId: string;
+  settings: AppSettings;
+  groups: Group[];
+  teachers: Teacher[];
+  subjects: Subject[];
+  students: Student[];
+  timetable: TimetableLesson[];
+  grades: GradeRecord[];
+  attendance: AttendanceRecord[];
+  homeworks: HomeworkItem[];
+  announcements: AnnouncementItem[];
+  topics: JournalLessonTopic[];
+  auditLogs: AuditLogItem[];
+  materials: GroupMaterial[];
+  importantDates: ImportantDateItem[];
+  tests: TestItem[];
+  testResults: TestResultItem[];
+  users: UserAccount[];
+}
 
-const STORAGE_KEYS = {
-  CURRENT_USER: 'syt_auth_current_user',
-  SETTINGS: 'syt_db_settings_v2',
-  GROUPS: 'syt_db_groups_v2',
-  TEACHERS: 'syt_db_teachers_v2',
-  SUBJECTS: 'syt_db_subjects_v2',
-  STUDENTS: 'syt_db_students_v2',
-  USERS: 'syt_db_users_v2',
-  TIMETABLE: 'syt_db_timetable_v2',
-  GRADES: 'syt_db_grades_v2',
-  ATTENDANCE: 'syt_db_attendance_v2',
-  HOMEWORKS: 'syt_db_homeworks_v2',
-  ANNOUNCEMENTS: 'syt_db_announcements_v2',
-  TOPICS: 'syt_db_topics_v2',
-  AUDIT_LOGS: 'syt_db_audit_logs_v2',
-  MATERIALS: 'syt_db_materials_v2',
-  IMPORTANT_DATES: 'syt_db_dates_v2',
-  TESTS: 'syt_db_tests_v2',
-  TEST_RESULTS: 'syt_db_test_results_v2',
-};
+export interface ConsecutiveAbsenceAlert {
+  studentId: string;
+  studentName: string;
+  groupId: string;
+  groupName: string;
+  phone: string;
+  consecutiveCount: number;
+  dates: string[];
+}
 
-// Safe JSON loader
-function loadFromStorage<T>(key: string, fallback: T): T {
+const CACHE_PREFIX = 'syt_temp_cache_v4_';
+const DEFAULT_TEXNIKUM_ID = 'tex-syt';
+
+const emptyStore = (): SyncStore => ({
+  texnikumId: DEFAULT_TEXNIKUM_ID,
+  settings: { ...INITIAL_SETTINGS, logoVersion: 0, useFirebaseBackend: true },
+  groups: [],
+  teachers: [],
+  subjects: [],
+  students: [],
+  timetable: [],
+  grades: [],
+  attendance: [],
+  homeworks: [],
+  announcements: [],
+  topics: [],
+  auditLogs: [],
+  materials: [],
+  importantDates: [],
+  tests: [],
+  testResults: [],
+  users: [],
+});
+
+let memoryStore: SyncStore = emptyStore();
+let currentUserMemory: UserAccount | null = null;
+let autoSyncTimer: number | null = null;
+
+function emitUpdate() {
+  window.dispatchEvent(new CustomEvent('syt-storage-update'));
+}
+
+function writeTempCache(data: SyncStore): void {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error(`Error loading key "${key}" from localStorage:`, err);
-    return fallback;
+    const lightweight: SyncStore = {
+      ...data,
+      materials: data.materials.map(({ fileData: _fd, ...rest }) => rest),
+      users: data.users.map(({ passwordHash: _ph, ...rest }) => rest),
+    };
+    localStorage.setItem(`${CACHE_PREFIX}${DEFAULT_TEXNIKUM_ID}`, JSON.stringify(lightweight));
+  } catch {
+    // Ignore quota errors on temporary cache
   }
 }
 
-function saveToStorage<T>(key: string, data: T): void {
+function readTempCache(): SyncStore | null {
   try {
-    localStorage.setItem(key, JSON.stringify(data));
-    window.dispatchEvent(new CustomEvent('syt-storage-update', { detail: { key } }));
-  } catch (err) {
-    console.error(`Error saving key "${key}" to localStorage:`, err);
+    const raw = localStorage.getItem(`${CACHE_PREFIX}${DEFAULT_TEXNIKUM_ID}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as SyncStore;
+  } catch {
+    return null;
   }
+}
+
+function clearAllTempCaches(): void {
+  try {
+    Object.keys(localStorage).forEach((k) => {
+      if (
+        k.startsWith(CACHE_PREFIX) ||
+        k.startsWith('syt_temp_cache_') ||
+        k.startsWith('syt_db_') ||
+        k === 'syt_auth_current_user'
+      ) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+function emitMutationError(err: unknown): void {
+  const message = err instanceof Error ? err.message : 'Serverda saqlashda xatolik yuz berdi';
+  window.dispatchEvent(
+    new CustomEvent('syt-api-error', {
+      detail: { message },
+    })
+  );
 }
 
 export class CollegeDataService {
-  // Current user / session
   static getCurrentUser(): UserAccount | null {
-    return loadFromStorage<UserAccount | null>(STORAGE_KEYS.CURRENT_USER, null);
+    return currentUserMemory;
   }
 
   static setCurrentUser(user: UserAccount | null): void {
-    if (user) {
-      saveToStorage(STORAGE_KEYS.CURRENT_USER, user);
-      this.logAudit(user.fullName, user.role, 'LOGIN', 'Auth', 'Tizimga muvaffaqiyatli kirildi');
+    currentUserMemory = user;
+    if (!user) {
+      memoryStore = emptyStore();
+      this.stopAutoSync();
+      clearAllTempCaches();
     } else {
-      const current = this.getCurrentUser();
-      if (current) {
-        this.logAudit(current.fullName, current.role, 'LOGOUT', 'Auth', 'Tizimdan chiqildi');
+      const cached = readTempCache();
+      if (cached) {
+        memoryStore = cached;
       }
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-      window.dispatchEvent(new CustomEvent('syt-storage-update', { detail: { key: STORAGE_KEYS.CURRENT_USER } }));
+    }
+    emitUpdate();
+  }
+
+  static getLogoUrl(): string {
+    const ver = memoryStore.settings?.logoVersion ?? 0;
+    return `/api/logo?v=${ver}`;
+  }
+
+  static async syncFromServer(): Promise<void> {
+    if (!currentUserMemory) return;
+    const res = await apiFetch<{
+      success: boolean;
+      texnikumId: string;
+      data: Omit<SyncStore, 'texnikumId'>;
+    }>('/api/sync');
+
+    memoryStore = {
+      texnikumId: res.texnikumId || DEFAULT_TEXNIKUM_ID,
+      ...res.data,
+    };
+    writeTempCache(memoryStore);
+    emitUpdate();
+  }
+
+  static startAutoSync(): void {
+    this.stopAutoSync();
+    // Poll every 15 seconds so updates appear across devices within 20 seconds
+    autoSyncTimer = window.setInterval(() => {
+      if (currentUserMemory && navigator.onLine) {
+        this.syncFromServer().catch(() => {});
+      }
+    }, 15000);
+  }
+
+  static stopAutoSync(): void {
+    if (autoSyncTimer !== null) {
+      window.clearInterval(autoSyncTimer);
+      autoSyncTimer = null;
     }
   }
 
-  // Settings
+  // --- Synchronous Getters (Backed by Firestore sync cache) ---
   static getSettings(): AppSettings {
-    return loadFromStorage<AppSettings>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
+    return memoryStore.settings || INITIAL_SETTINGS;
   }
 
-  static updateSettings(settings: AppSettings): void {
-    saveToStorage(STORAGE_KEYS.SETTINGS, settings);
-    const user = this.getCurrentUser();
-    this.logAudit(user?.fullName || 'Admin', user?.role || 'admin', 'SOZLAMALAR_YANGILANDI', 'Settings', 'Tizim sozlamalari yangilandi');
-  }
-
-  // Groups
   static getGroups(): Group[] {
-    return loadFromStorage<Group[]>(STORAGE_KEYS.GROUPS, INITIAL_GROUPS);
+    return memoryStore.groups;
   }
 
-  static saveGroup(group: Group): void {
-    const user = this.getCurrentUser();
-    // Qat'iy xavfsizlik cheklovi: Faqat administrator guruhlarni boshqara oladi
-    if (user && user.role !== 'admin') {
-      console.warn('XAVFSIZLIK CHEKLOVI: Faqat administrator yangi guruh yarata yoki o‘zgartira oladi');
-      return;
-    }
-    if (!group.name || !group.name.trim()) {
-      console.warn('XATO: Guruh nomi kiritilmagan');
-      return;
-    }
-
-    const trimmedGroup: Group = {
-      ...group,
-      name: group.name.trim(),
-      specialty: (group.specialty || '').trim() || 'Kompyuter tarmoqlari va IT',
-      curatorName: (group.curatorName || '').trim() || 'Sinf kuratori hali tayinlanmagan',
-    };
-
-    const groups = this.getGroups();
-    const idx = groups.findIndex(g => g.id === trimmedGroup.id);
-    const existing = idx >= 0 ? groups[idx] : null;
-
-    if (idx >= 0) {
-      groups[idx] = trimmedGroup;
-    } else {
-      groups.push(trimmedGroup);
-    }
-    saveToStorage(STORAGE_KEYS.GROUPS, groups);
-
-    if (existing && existing.curatorTeacherId !== trimmedGroup.curatorTeacherId) {
-      this.logAudit(
-        user?.fullName || 'Admin',
-        user?.role || 'admin',
-        'KURATOR_TAYINLANDI',
-        'Groups',
-        `"${trimmedGroup.name}" guruhiga ${trimmedGroup.curatorName} sinf kuratori etib tayinlandi`
-      );
-    } else {
-      this.logAudit(
-        user?.fullName || 'Admin',
-        user?.role || 'admin',
-        existing ? 'GURUH_YANGILANDI' : 'GURUH_YARATILDI',
-        'Groups',
-        `"${trimmedGroup.name}" guruhi muvaffaqiyatli saqlandi (Kurator: ${trimmedGroup.curatorName})`
-      );
-    }
-  }
-
-  static deleteGroup(groupId: string): void {
-    const user = this.getCurrentUser();
-    if (user && user.role !== 'admin') {
-      console.warn('XAVFSIZLIK CHEKLOVI: Faqat administrator guruhni o‘chira oladi');
-      return;
-    }
-    const groups = this.getGroups();
-    const target = groups.find(g => g.id === groupId);
-    const updated = groups.filter(g => g.id !== groupId);
-    saveToStorage(STORAGE_KEYS.GROUPS, updated);
-    this.logAudit(
-      user?.fullName || 'Admin',
-      user?.role || 'admin',
-      'GURUH_OCHIRILDI',
-      'Groups',
-      `"${target?.name || groupId}" guruhi tizimdan butunlay o‘chirildi`
-    );
-  }
-
-  // Teachers
   static getTeachers(): Teacher[] {
-    return loadFromStorage<Teacher[]>(STORAGE_KEYS.TEACHERS, INITIAL_TEACHERS);
+    return memoryStore.teachers;
   }
 
-  static saveTeacher(teacher: Teacher): void {
-    const teachers = this.getTeachers();
-    const idx = teachers.findIndex(t => t.id === teacher.id);
-    if (idx >= 0) {
-      teachers[idx] = teacher;
-    } else {
-      teachers.push(teacher);
-    }
-    saveToStorage(STORAGE_KEYS.TEACHERS, teachers);
-    const user = this.getCurrentUser();
-    this.logAudit(user?.fullName || 'Admin', user?.role || 'admin', 'OQITUVCHI_SAQLANDI', 'Teachers', `${teacher.fullName} o'qituvchi saqlandi`);
-  }
-
-  static deleteTeacher(teacherId: string): void {
-    const teachers = this.getTeachers().filter(t => t.id !== teacherId);
-    saveToStorage(STORAGE_KEYS.TEACHERS, teachers);
-  }
-
-  // Subjects
   static getSubjects(): Subject[] {
-    return loadFromStorage<Subject[]>(STORAGE_KEYS.SUBJECTS, INITIAL_SUBJECTS);
+    return memoryStore.subjects;
   }
 
-  static saveSubject(subject: Subject): void {
-    const subjects = this.getSubjects();
-    const idx = subjects.findIndex(s => s.id === subject.id);
-    if (idx >= 0) {
-      subjects[idx] = subject;
-    } else {
-      subjects.push(subject);
-    }
-    saveToStorage(STORAGE_KEYS.SUBJECTS, subjects);
-  }
-
-  static deleteSubject(subjectId: string): void {
-    const subjects = this.getSubjects().filter(s => s.id !== subjectId);
-    saveToStorage(STORAGE_KEYS.SUBJECTS, subjects);
-  }
-
-  // Students
   static getStudents(): Student[] {
-    return loadFromStorage<Student[]>(STORAGE_KEYS.STUDENTS, INITIAL_STUDENTS);
+    return memoryStore.students;
   }
 
-  static saveStudent(student: Student): void {
-    const students = this.getStudents();
-    const idx = students.findIndex(s => s.id === student.id);
-    if (idx >= 0) {
-      students[idx] = student;
-    } else {
-      students.push(student);
-    }
-    saveToStorage(STORAGE_KEYS.STUDENTS, students);
-    const user = this.getCurrentUser();
-    this.logAudit(user?.fullName || 'Admin', user?.role || 'admin', 'TALABA_SAQLANDI', 'Students', `${student.fullName} talaba saqlandi`);
-  }
-
-  static deleteStudent(studentId: string): void {
-    const students = this.getStudents().filter(s => s.id !== studentId);
-    saveToStorage(STORAGE_KEYS.STUDENTS, students);
-  }
-
-  // User Accounts
   static getUsers(): UserAccount[] {
-    return loadFromStorage<UserAccount[]>(STORAGE_KEYS.USERS, INITIAL_USER_ACCOUNTS);
+    return memoryStore.users;
   }
 
-  static saveUser(account: UserAccount): void {
-    const users = this.getUsers();
-    const idx = users.findIndex(u => u.id === account.id);
-    if (idx >= 0) {
-      users[idx] = account;
-    } else {
-      users.push(account);
-    }
-    saveToStorage(STORAGE_KEYS.USERS, users);
-    const user = this.getCurrentUser();
-    this.logAudit(user?.fullName || 'Admin', user?.role || 'admin', 'FOYDALANUVCHI_SAQLANDI', 'Users', `${account.login} (${account.role}) hisobi saqlandi`);
-  }
-
-  static deleteUser(userId: string): void {
-    const users = this.getUsers().filter(u => u.id !== userId);
-    saveToStorage(STORAGE_KEYS.USERS, users);
-  }
-
-  // Timetable
   static getTimetable(): TimetableLesson[] {
-    return loadFromStorage<TimetableLesson[]>(STORAGE_KEYS.TIMETABLE, INITIAL_TIMETABLE);
+    return memoryStore.timetable;
   }
 
-  static saveLesson(lesson: TimetableLesson): void {
-    const list = this.getTimetable();
-    const idx = list.findIndex(l => l.id === lesson.id);
-    if (idx >= 0) {
-      list[idx] = lesson;
-    } else {
-      list.push(lesson);
-    }
-    saveToStorage(STORAGE_KEYS.TIMETABLE, list);
-    const user = this.getCurrentUser();
-    this.logAudit(
-      user?.fullName || 'Admin',
-      user?.role || 'admin',
-      'DARS_JADVALI_TAHRIRLANDI',
-      'Timetable',
-      `${lesson.groupName} - ${lesson.day} ${lesson.time} (${lesson.subjectName || 'Dars'})`
-    );
-  }
-
-  static deleteLesson(lessonId: string): void {
-    const list = this.getTimetable().filter(l => l.id !== lessonId);
-    saveToStorage(STORAGE_KEYS.TIMETABLE, list);
-  }
-
-  // Grades
   static getGrades(): GradeRecord[] {
-    return loadFromStorage<GradeRecord[]>(STORAGE_KEYS.GRADES, INITIAL_GRADES);
+    return memoryStore.grades;
   }
 
-  static saveGrade(grade: GradeRecord): void {
-    const user = this.getCurrentUser();
-    // Qat'iy cheklov: Admin o'quvchilarga baho qo'ya olmaydi va o'zgartira olmaydi
-    if (user && user.role === 'admin') {
-      console.warn('QAT’IY CHEKLOV: Administrator o‘quvchilarga baho qo‘ya olmaydi yoki o‘zgartira olmaydi.');
-      return;
-    }
-
-    const list = this.getGrades();
-    const idx = list.findIndex(g => g.id === grade.id);
-    if (idx >= 0) {
-      list[idx] = grade;
-    } else {
-      list.unshift(grade);
-    }
-    saveToStorage(STORAGE_KEYS.GRADES, list);
-    this.recalculateStudentMetrics(grade.studentId);
-    this.logAudit(
-      user?.fullName || 'O\'qituvchi',
-      user?.role || 'teacher',
-      'BAHO_QO\'YILDI',
-      'Grades',
-      `${grade.studentName}: ${grade.subjectName} fani - ${grade.gradeValue} ball`
-    );
-  }
-
-  static deleteGrade(gradeId: string): void {
-    const user = this.getCurrentUser();
-    if (user && user.role === 'admin') {
-      console.warn('QAT’IY CHEKLOV: Administrator bahoni o‘chira olmaydi.');
-      return;
-    }
-
-    const existing = this.getGrades().find(g => g.id === gradeId);
-    const list = this.getGrades().filter(g => g.id !== gradeId);
-    saveToStorage(STORAGE_KEYS.GRADES, list);
-    if (existing) {
-      this.recalculateStudentMetrics(existing.studentId);
-    }
-  }
-
-  // Attendance
   static getAttendance(): AttendanceRecord[] {
-    return loadFromStorage<AttendanceRecord[]>(STORAGE_KEYS.ATTENDANCE, INITIAL_ATTENDANCE);
+    return memoryStore.attendance;
   }
 
-  static saveAttendance(record: AttendanceRecord): void {
-    const list = this.getAttendance();
-    const idx = list.findIndex(a => a.id === record.id || (
-      a.studentId === record.studentId &&
-      a.date === record.date &&
-      a.subjectId === record.subjectId &&
-      a.pairNumber === record.pairNumber
-    ));
-
-    if (idx >= 0) {
-      list[idx] = { ...list[idx], ...record };
-    } else {
-      list.unshift(record);
-    }
-    saveToStorage(STORAGE_KEYS.ATTENDANCE, list);
-    this.recalculateStudentMetrics(record.studentId);
-  }
-
-  static batchSaveAttendance(records: AttendanceRecord[]): void {
-    const list = this.getAttendance();
-    records.forEach(rec => {
-      const idx = list.findIndex(a => a.id === rec.id || (
-        a.studentId === rec.studentId &&
-        a.date === rec.date &&
-        a.subjectId === rec.subjectId &&
-        a.pairNumber === rec.pairNumber
-      ));
-      if (idx >= 0) {
-        list[idx] = { ...list[idx], ...rec };
-      } else {
-        list.push(rec);
-      }
-    });
-    saveToStorage(STORAGE_KEYS.ATTENDANCE, list);
-    const studentIds = Array.from(new Set(records.map(r => r.studentId)));
-    studentIds.forEach(id => this.recalculateStudentMetrics(id));
-    const user = this.getCurrentUser();
-    this.logAudit(
-      user?.fullName || 'O\'qituvchi',
-      user?.role || 'teacher',
-      'DAVOMAT_BELGILANDI',
-      'Attendance',
-      `${records.length} ta o'quvchi uchun davomat saqlandi`
-    );
-  }
-
-  // Recalculate average grade and attendance percentage for a student
-  static recalculateStudentMetrics(studentId: string): void {
-    const grades = this.getGrades().filter(g => g.studentId === studentId);
-    const attendance = this.getAttendance().filter(a => a.studentId === studentId);
-    const students = this.getStudents();
-    const idx = students.findIndex(s => s.id === studentId);
-
-    if (idx >= 0) {
-      if (grades.length > 0) {
-        const sum = grades.reduce((acc, curr) => acc + curr.gradeValue, 0);
-        students[idx].averageGrade = Number((sum / grades.length).toFixed(1));
-      }
-      if (attendance.length > 0) {
-        const presentCount = attendance.filter(a => a.status === 'Keldi').length;
-        students[idx].attendancePercent = Math.round((presentCount / attendance.length) * 100);
-      }
-      saveToStorage(STORAGE_KEYS.STUDENTS, students);
-    }
-  }
-
-  // Topics / Learning journal log
   static getTopics(): JournalLessonTopic[] {
-    return loadFromStorage<JournalLessonTopic[]>(STORAGE_KEYS.TOPICS, INITIAL_TOPICS);
+    return memoryStore.topics;
   }
 
-  static saveTopic(topic: JournalLessonTopic): void {
-    const list = this.getTopics();
-    const idx = list.findIndex(t => t.id === topic.id);
-    if (idx >= 0) {
-      list[idx] = topic;
-    } else {
-      list.push(topic);
-    }
-    saveToStorage(STORAGE_KEYS.TOPICS, list);
-  }
-
-  // Homework
   static getHomeworks(): HomeworkItem[] {
-    return loadFromStorage<HomeworkItem[]>(STORAGE_KEYS.HOMEWORKS, INITIAL_HOMEWORKS);
+    return memoryStore.homeworks;
   }
 
-  static saveHomework(hw: HomeworkItem): void {
-    const list = this.getHomeworks();
-    const idx = list.findIndex(h => h.id === hw.id);
-    if (idx >= 0) {
-      list[idx] = hw;
-    } else {
-      list.unshift(hw);
-    }
-    saveToStorage(STORAGE_KEYS.HOMEWORKS, list);
-  }
-
-  static deleteHomework(hwId: string): void {
-    const list = this.getHomeworks().filter(h => h.id !== hwId);
-    saveToStorage(STORAGE_KEYS.HOMEWORKS, list);
-  }
-
-  // Announcements
   static getAnnouncements(): AnnouncementItem[] {
-    return loadFromStorage<AnnouncementItem[]>(STORAGE_KEYS.ANNOUNCEMENTS, INITIAL_ANNOUNCEMENTS);
+    return memoryStore.announcements;
   }
 
-  static saveAnnouncement(ann: AnnouncementItem): void {
-    const list = this.getAnnouncements();
-    const idx = list.findIndex(a => a.id === ann.id);
-    if (idx >= 0) {
-      list[idx] = ann;
-    } else {
-      list.unshift(ann);
-    }
-    saveToStorage(STORAGE_KEYS.ANNOUNCEMENTS, list);
-  }
-
-  static deleteAnnouncement(annId: string): void {
-    const list = this.getAnnouncements().filter(a => a.id !== annId);
-    saveToStorage(STORAGE_KEYS.ANNOUNCEMENTS, list);
-  }
-
-  // Audit Logs
   static getAuditLogs(): AuditLogItem[] {
-    return loadFromStorage<AuditLogItem[]>(STORAGE_KEYS.AUDIT_LOGS, INITIAL_AUDIT_LOGS);
+    return memoryStore.auditLogs;
   }
 
-  static logAudit(userName: string, userRole: UserRole, action: string, entity: string, details: string): void {
-    const logs = this.getAuditLogs();
-    const newEntry: AuditLogItem = {
-      id: 'log-' + Date.now(),
-      timestamp: new Date().toISOString(),
-      userName,
-      userRole,
-      action,
-      entity,
-      details,
-    };
-    logs.unshift(newEntry);
-    if (logs.length > 200) logs.pop();
-    saveToStorage(STORAGE_KEYS.AUDIT_LOGS, logs);
-  }
-
-  // Study Materials / Textbooks
   static getMaterials(): GroupMaterial[] {
-    return loadFromStorage<GroupMaterial[]>(STORAGE_KEYS.MATERIALS, INITIAL_MATERIALS);
+    return memoryStore.materials;
   }
 
-  static saveMaterial(material: GroupMaterial): void {
-    const list = this.getMaterials();
-    const idx = list.findIndex(m => m.id === material.id);
-    if (idx >= 0) {
-      list[idx] = material;
-    } else {
-      list.unshift(material);
-    }
-    saveToStorage(STORAGE_KEYS.MATERIALS, list);
-    const user = this.getCurrentUser();
-    this.logAudit(
-      user?.fullName || 'O\'qituvchi',
-      user?.role || 'teacher',
-      'MATERIAL_YUKLANDI',
-      'Materials',
-      `${material.title} (${material.subjectName}) o‘quv materiali joylandi`
-    );
-  }
-
-  static deleteMaterial(materialId: string): void {
-    const list = this.getMaterials().filter(m => m.id !== materialId);
-    saveToStorage(STORAGE_KEYS.MATERIALS, list);
-  }
-
-  // Important Dates & Calendar
   static getImportantDates(): ImportantDateItem[] {
-    return loadFromStorage<ImportantDateItem[]>(STORAGE_KEYS.IMPORTANT_DATES, INITIAL_IMPORTANT_DATES);
+    return memoryStore.importantDates;
   }
 
-  static saveImportantDate(dateItem: ImportantDateItem): void {
-    const list = this.getImportantDates();
-    const idx = list.findIndex(d => d.id === dateItem.id);
-    if (idx >= 0) {
-      list[idx] = dateItem;
-    } else {
-      list.push(dateItem);
-    }
-    saveToStorage(STORAGE_KEYS.IMPORTANT_DATES, list);
-    const user = this.getCurrentUser();
-    this.logAudit(
-      user?.fullName || 'Admin',
-      user?.role || 'admin',
-      'SANA_QO‘SHILDI',
-      'Calendar',
-      `${dateItem.title} (${dateItem.date}) muhim sana kiritildi`
-    );
-  }
-
-  static deleteImportantDate(dateId: string): void {
-    const list = this.getImportantDates().filter(d => d.id !== dateId);
-    saveToStorage(STORAGE_KEYS.IMPORTANT_DATES, list);
-  }
-
-  // Tests & Examinations
   static getTests(): TestItem[] {
-    return loadFromStorage<TestItem[]>(STORAGE_KEYS.TESTS, INITIAL_TESTS);
-  }
-
-  static saveTest(test: TestItem): void {
-    const user = this.getCurrentUser();
-    if (user && user.role === 'student') {
-      console.warn('XAVFSIZLIK CHEKLOVI: O‘quvchi test yarata olmaydi');
-      return;
-    }
-    const list = this.getTests();
-    const idx = list.findIndex(t => t.id === test.id);
-    if (idx >= 0) {
-      list[idx] = test;
-    } else {
-      list.unshift(test);
-    }
-    saveToStorage(STORAGE_KEYS.TESTS, list);
-    this.logAudit(
-      user?.fullName || 'Admin',
-      user?.role || 'admin',
-      'TEST_SAQLANDI',
-      'Tests',
-      `"${test.title}" testi saqlandi (${test.groupName})`
-    );
-  }
-
-  static deleteTest(testId: string): void {
-    const user = this.getCurrentUser();
-    if (user && user.role === 'student') {
-      console.warn('XAVFSIZLIK CHEKLOVI: O‘quvchi testni o‘chira olmaydi');
-      return;
-    }
-    const list = this.getTests().filter(t => t.id !== testId);
-    saveToStorage(STORAGE_KEYS.TESTS, list);
+    return memoryStore.tests;
   }
 
   static getTestResults(): TestResultItem[] {
-    return loadFromStorage<TestResultItem[]>(STORAGE_KEYS.TEST_RESULTS, INITIAL_TEST_RESULTS);
+    return memoryStore.testResults;
   }
 
-  static saveTestResult(result: TestResultItem): void {
-    const list = this.getTestResults();
-    const idx = list.findIndex(r => r.id === result.id);
-    if (idx >= 0) {
-      list[idx] = result;
-    } else {
-      list.unshift(result);
+  // --- Consecutive 3+ Absences Alert Calculation for Curators ---
+  static getConsecutiveAbsenceAlerts(groupId?: string): ConsecutiveAbsenceAlert[] {
+    const students = this.getStudents().filter((s) => !groupId || s.groupId === groupId);
+    const attendance = this.getAttendance();
+    const alerts: ConsecutiveAbsenceAlert[] = [];
+
+    for (const student of students) {
+      const records = attendance
+        .filter((a) => a.studentId === student.id)
+        .sort((a, b) => {
+          const dateCmp = a.date.localeCompare(b.date);
+          return dateCmp !== 0 ? dateCmp : (a.pairNumber || 0) - (b.pairNumber || 0);
+        });
+
+      let streak = 0;
+      let maxStreak = 0;
+      let currentDates: string[] = [];
+      let streakDates: string[] = [];
+
+      for (const rec of records) {
+        if (rec.status === 'Kelmadi') {
+          streak++;
+          currentDates.push(rec.date);
+          if (streak >= maxStreak) {
+            maxStreak = streak;
+            streakDates = [...currentDates];
+          }
+        } else {
+          streak = 0;
+          currentDates = [];
+        }
+      }
+
+      if (maxStreak >= 3) {
+        alerts.push({
+          studentId: student.id,
+          studentName: student.fullName,
+          groupId: student.groupId,
+          groupName: student.groupName,
+          phone: student.phone,
+          consecutiveCount: maxStreak,
+          dates: Array.from(new Set(streakDates)),
+        });
+      }
     }
-    saveToStorage(STORAGE_KEYS.TEST_RESULTS, list);
-    const user = this.getCurrentUser();
-    this.logAudit(
-      user?.fullName || result.studentName,
-      user?.role || 'student',
-      'TEST_TOPSHIRILDI',
-      'Tests',
-      `${result.studentName} test topshirdi: ${result.score}/${result.maxScore} ball`
-    );
+
+    return alerts.sort((a, b) => b.consecutiveCount - a.consecutiveCount);
   }
 
-  // Reset database back to default initial seed
-  static resetToDefault(): void {
-    saveToStorage(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
-    saveToStorage(STORAGE_KEYS.GROUPS, INITIAL_GROUPS);
-    saveToStorage(STORAGE_KEYS.TEACHERS, INITIAL_TEACHERS);
-    saveToStorage(STORAGE_KEYS.SUBJECTS, INITIAL_SUBJECTS);
-    saveToStorage(STORAGE_KEYS.STUDENTS, INITIAL_STUDENTS);
-    saveToStorage(STORAGE_KEYS.USERS, INITIAL_USER_ACCOUNTS);
-    saveToStorage(STORAGE_KEYS.TIMETABLE, INITIAL_TIMETABLE);
-    saveToStorage(STORAGE_KEYS.GRADES, INITIAL_GRADES);
-    saveToStorage(STORAGE_KEYS.ATTENDANCE, INITIAL_ATTENDANCE);
-    saveToStorage(STORAGE_KEYS.HOMEWORKS, INITIAL_HOMEWORKS);
-    saveToStorage(STORAGE_KEYS.ANNOUNCEMENTS, INITIAL_ANNOUNCEMENTS);
-    saveToStorage(STORAGE_KEYS.TOPICS, INITIAL_TOPICS);
-    saveToStorage(STORAGE_KEYS.AUDIT_LOGS, INITIAL_AUDIT_LOGS);
-    saveToStorage(STORAGE_KEYS.MATERIALS, INITIAL_MATERIALS);
-    saveToStorage(STORAGE_KEYS.IMPORTANT_DATES, INITIAL_IMPORTANT_DATES);
-    saveToStorage(STORAGE_KEYS.TESTS, INITIAL_TESTS);
-    saveToStorage(STORAGE_KEYS.TEST_RESULTS, INITIAL_TEST_RESULTS);
+  // --- Logo Upload & Reset (Admin Only) ---
+  static async uploadLogo(dataUrl: string): Promise<{ logoVersion: number; logoUrl: string }> {
+    try {
+      const res = await apiFetch<{ success: boolean; logoVersion: number; logoUrl: string }>(
+        '/api/logo',
+        {
+          method: 'POST',
+          body: JSON.stringify({ dataUrl }),
+        }
+      );
+      memoryStore.settings = {
+        ...memoryStore.settings,
+        logoVersion: res.logoVersion,
+        logoUrl: res.logoUrl,
+      };
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return { logoVersion: res.logoVersion, logoUrl: res.logoUrl };
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async resetLogo(): Promise<{ logoVersion: number; logoUrl: string }> {
+    try {
+      const res = await apiFetch<{ success: boolean; logoVersion: number; logoUrl: string }>(
+        '/api/logo',
+        {
+          method: 'DELETE',
+        }
+      );
+      memoryStore.settings = {
+        ...memoryStore.settings,
+        logoVersion: res.logoVersion,
+        logoUrl: res.logoUrl,
+      };
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return { logoVersion: res.logoVersion, logoUrl: res.logoUrl };
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  // --- Server-Confirmed Async Mutations ---
+  static async updateSettings(settings: AppSettings): Promise<AppSettings> {
+    try {
+      const res = await apiFetch<{ data: AppSettings }>('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify(settings),
+      });
+      memoryStore.settings = res.data;
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveGroup(group: Group): Promise<Group> {
+    try {
+      const res = await apiFetch<{ data: Group }>('/api/groups', {
+        method: 'POST',
+        body: JSON.stringify(group),
+      });
+      const idx = memoryStore.groups.findIndex((g) => g.id === res.data.id);
+      if (idx >= 0) memoryStore.groups[idx] = res.data;
+      else memoryStore.groups.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteGroup(groupId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
+      memoryStore.groups = memoryStore.groups.filter((g) => g.id !== groupId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveTeacher(
+    teacher: Teacher & { password?: string }
+  ): Promise<{ data: Teacher; generatedCredential?: GeneratedCredential }> {
+    try {
+      const res = await apiFetch<{ data: Teacher; generatedCredential?: GeneratedCredential }>(
+        '/api/teachers',
+        {
+          method: 'POST',
+          body: JSON.stringify(teacher),
+        }
+      );
+      await this.syncFromServer();
+      return res;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteTeacher(teacherId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/teachers/${encodeURIComponent(teacherId)}`, { method: 'DELETE' });
+      memoryStore.teachers = memoryStore.teachers.filter((t) => t.id !== teacherId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveSubject(subject: Subject): Promise<Subject> {
+    try {
+      const res = await apiFetch<{ data: Subject }>('/api/subjects', {
+        method: 'POST',
+        body: JSON.stringify(subject),
+      });
+      const idx = memoryStore.subjects.findIndex((s) => s.id === res.data.id);
+      if (idx >= 0) memoryStore.subjects[idx] = res.data;
+      else memoryStore.subjects.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteSubject(subjectId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/subjects/${encodeURIComponent(subjectId)}`, { method: 'DELETE' });
+      memoryStore.subjects = memoryStore.subjects.filter((s) => s.id !== subjectId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveStudent(
+    student: Student & { password?: string }
+  ): Promise<{ data: Student; generatedCredential?: GeneratedCredential }> {
+    try {
+      const res = await apiFetch<{ data: Student; generatedCredential?: GeneratedCredential }>(
+        '/api/students',
+        {
+          method: 'POST',
+          body: JSON.stringify(student),
+        }
+      );
+      await this.syncFromServer();
+      return res;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async importStudentsExcel(
+    rows: Array<{
+      fullName: string;
+      groupName?: string;
+      groupId?: string;
+      phone?: string;
+      email?: string;
+      login?: string;
+    }>
+  ): Promise<{ data: Student[]; credentials: GeneratedCredential[] }> {
+    try {
+      const res = await apiFetch<{ data: Student[]; credentials: GeneratedCredential[] }>(
+        '/api/students/import',
+        {
+          method: 'POST',
+          body: JSON.stringify({ rows }),
+        }
+      );
+      await this.syncFromServer();
+      return res;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteStudent(studentId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/students/${encodeURIComponent(studentId)}`, { method: 'DELETE' });
+      memoryStore.students = memoryStore.students.filter((s) => s.id !== studentId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveUser(
+    account: Partial<UserAccount> & { password?: string }
+  ): Promise<{ data: UserAccount; generatedCredential?: GeneratedCredential }> {
+    try {
+      const res = await apiFetch<{
+        data: UserAccount;
+        generatedCredential?: GeneratedCredential;
+      }>('/api/users', {
+        method: 'POST',
+        body: JSON.stringify(account),
+      });
+      const idx = memoryStore.users.findIndex((u) => u.id === res.data.id);
+      if (idx >= 0) memoryStore.users[idx] = res.data;
+      else memoryStore.users.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async resetUserPassword(
+    userId: string,
+    newPassword?: string
+  ): Promise<GeneratedCredential> {
+    try {
+      const res = await apiFetch<{ generatedCredential: GeneratedCredential }>(
+        `/api/users/${encodeURIComponent(userId)}/reset-password`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ newPassword }),
+        }
+      );
+      await this.syncFromServer();
+      return res.generatedCredential;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteUser(userId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+      memoryStore.users = memoryStore.users.filter((u) => u.id !== userId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveLesson(lesson: TimetableLesson): Promise<TimetableLesson> {
+    try {
+      const res = await apiFetch<{ data: TimetableLesson }>('/api/timetable', {
+        method: 'POST',
+        body: JSON.stringify(lesson),
+      });
+      const idx = memoryStore.timetable.findIndex((l) => l.id === res.data.id);
+      if (idx >= 0) memoryStore.timetable[idx] = res.data;
+      else memoryStore.timetable.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteLesson(lessonId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/timetable/${encodeURIComponent(lessonId)}`, { method: 'DELETE' });
+      memoryStore.timetable = memoryStore.timetable.filter((l) => l.id !== lessonId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveGrade(grade: GradeRecord): Promise<GradeRecord> {
+    try {
+      const res = await apiFetch<{ data: GradeRecord }>('/api/grades', {
+        method: 'POST',
+        body: JSON.stringify(grade),
+      });
+      await this.syncFromServer();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteGrade(gradeId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/grades/${encodeURIComponent(gradeId)}`, { method: 'DELETE' });
+      await this.syncFromServer();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveAttendance(record: AttendanceRecord): Promise<AttendanceRecord> {
+    try {
+      const res = await apiFetch<{ data: AttendanceRecord }>('/api/attendance', {
+        method: 'POST',
+        body: JSON.stringify(record),
+      });
+      await this.syncFromServer();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async batchSaveAttendance(records: AttendanceRecord[]): Promise<AttendanceRecord[]> {
+    try {
+      const res = await apiFetch<{ data: AttendanceRecord[] }>('/api/attendance/batch', {
+        method: 'POST',
+        body: JSON.stringify({ records }),
+      });
+      await this.syncFromServer();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveTopic(topic: JournalLessonTopic): Promise<JournalLessonTopic> {
+    try {
+      const res = await apiFetch<{ data: JournalLessonTopic }>('/api/topics', {
+        method: 'POST',
+        body: JSON.stringify(topic),
+      });
+      const idx = memoryStore.topics.findIndex((t) => t.id === res.data.id);
+      if (idx >= 0) memoryStore.topics[idx] = res.data;
+      else memoryStore.topics.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveHomework(hw: HomeworkItem): Promise<HomeworkItem> {
+    try {
+      const res = await apiFetch<{ data: HomeworkItem }>('/api/homework', {
+        method: 'POST',
+        body: JSON.stringify(hw),
+      });
+      const idx = memoryStore.homeworks.findIndex((h) => h.id === res.data.id);
+      if (idx >= 0) memoryStore.homeworks[idx] = res.data;
+      else memoryStore.homeworks.unshift(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteHomework(hwId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/homework/${encodeURIComponent(hwId)}`, { method: 'DELETE' });
+      memoryStore.homeworks = memoryStore.homeworks.filter((h) => h.id !== hwId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveAnnouncement(ann: AnnouncementItem): Promise<AnnouncementItem> {
+    try {
+      const res = await apiFetch<{ data: AnnouncementItem }>('/api/announcements', {
+        method: 'POST',
+        body: JSON.stringify(ann),
+      });
+      const idx = memoryStore.announcements.findIndex((a) => a.id === res.data.id);
+      if (idx >= 0) memoryStore.announcements[idx] = res.data;
+      else memoryStore.announcements.unshift(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteAnnouncement(annId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/announcements/${encodeURIComponent(annId)}`, { method: 'DELETE' });
+      memoryStore.announcements = memoryStore.announcements.filter((a) => a.id !== annId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveMaterial(material: GroupMaterial): Promise<GroupMaterial> {
+    try {
+      const res = await apiFetch<{ data: GroupMaterial }>('/api/materials', {
+        method: 'POST',
+        body: JSON.stringify(material),
+      });
+      const idx = memoryStore.materials.findIndex((m) => m.id === res.data.id);
+      if (idx >= 0) memoryStore.materials[idx] = res.data;
+      else memoryStore.materials.unshift(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async fetchMaterialFile(materialId: string): Promise<string> {
+    const res = await apiFetch<{ fileData: string }>(
+      `/api/materials/${encodeURIComponent(materialId)}/file`
+    );
+    return res.fileData;
+  }
+
+  static async deleteMaterial(materialId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/materials/${encodeURIComponent(materialId)}`, { method: 'DELETE' });
+      memoryStore.materials = memoryStore.materials.filter((m) => m.id !== materialId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveImportantDate(dateItem: ImportantDateItem): Promise<ImportantDateItem> {
+    try {
+      const res = await apiFetch<{ data: ImportantDateItem }>('/api/important-dates', {
+        method: 'POST',
+        body: JSON.stringify(dateItem),
+      });
+      const idx = memoryStore.importantDates.findIndex((d) => d.id === res.data.id);
+      if (idx >= 0) memoryStore.importantDates[idx] = res.data;
+      else memoryStore.importantDates.push(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteImportantDate(dateId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/important-dates/${encodeURIComponent(dateId)}`, { method: 'DELETE' });
+      memoryStore.importantDates = memoryStore.importantDates.filter((d) => d.id !== dateId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveTest(test: TestItem): Promise<TestItem> {
+    try {
+      const res = await apiFetch<{ data: TestItem }>('/api/tests', {
+        method: 'POST',
+        body: JSON.stringify(test),
+      });
+      const idx = memoryStore.tests.findIndex((t) => t.id === res.data.id);
+      if (idx >= 0) memoryStore.tests[idx] = res.data;
+      else memoryStore.tests.unshift(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async deleteTest(testId: string): Promise<void> {
+    try {
+      await apiFetch(`/api/tests/${encodeURIComponent(testId)}`, { method: 'DELETE' });
+      memoryStore.tests = memoryStore.tests.filter((t) => t.id !== testId);
+      writeTempCache(memoryStore);
+      emitUpdate();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async submitTestAnswers(
+    testId: string,
+    answers: Record<number, number>
+  ): Promise<TestResultItem> {
+    try {
+      const res = await apiFetch<{ data: TestResultItem }>(
+        `/api/tests/${encodeURIComponent(testId)}/submit`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ answers }),
+        }
+      );
+      memoryStore.testResults.unshift(res.data);
+      writeTempCache(memoryStore);
+      emitUpdate();
+      return res.data;
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async saveTestResult(_result: TestResultItem): Promise<void> {
+    await this.syncFromServer();
   }
 }

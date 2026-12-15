@@ -1,54 +1,319 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { AppSettings, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
-import { Settings, Save, RotateCcw, Database, ShieldCheck, Palette, Clock, Download, FileArchive, FileCode } from 'lucide-react';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { updateBrowserFavicon } from '../../utils/favicon';
+import {
+  Settings,
+  Save,
+  Database,
+  ShieldCheck,
+  Palette,
+  Clock,
+  Download,
+  FileArchive,
+  FileCode,
+  Image as ImageIcon,
+  Upload,
+  RotateCcw,
+  Smartphone,
+  Share,
+} from 'lucide-react';
 
 interface SettingsViewProps {
   onShowToast: ShowToastFn;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
-  const [settings, setSettings] = useState<AppSettings>(() => CollegeDataService.getSettings());
+const ANDROID_APK_URL =
+  'https://github.com/luqmonovoybek95-pixel/Temur/releases/latest/download/texnikum.apk';
+const MAX_LOGO_BYTES = 500 * 1024;
+const MAX_LOGO_DIM = 512;
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    CollegeDataService.updateSettings(settings);
-    onShowToast('Tizim sozlamalari saqlandi', 'success');
+function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl.length;
+  const b64 = dataUrl.slice(commaIdx + 1);
+  return Math.floor((b64.length * 3) / 4);
+}
+
+async function resizeAndCompressLogo(file: File): Promise<{ dataUrl: string; sizeKB: number }> {
+  const validTypes = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!validTypes.includes(file.type)) {
+    throw new Error('Faqat PNG, JPG yoki WEBP formatidagi rasm yuklang.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Rasmni o‘qib bo‘lmadi.'));
+      image.src = objectUrl;
+    });
+
+    const scale = Math.min(1, MAX_LOGO_DIM / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas muhiti ishga tushmadi.');
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    // Keep PNG transparency when small enough, otherwise compress as WEBP / JPEG under 500 KB
+    let outUrl = '';
+    if (file.type === 'image/png') {
+      const pngAttempt = canvas.toDataURL('image/png');
+      if (estimateDataUrlBytes(pngAttempt) <= MAX_LOGO_BYTES) {
+        outUrl = pngAttempt;
+      }
+    }
+
+    if (!outUrl) {
+      const preferredMime = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
+      for (const quality of [0.92, 0.84, 0.75, 0.65, 0.55, 0.45]) {
+        const attempt = canvas.toDataURL(preferredMime, quality);
+        if (estimateDataUrlBytes(attempt) <= MAX_LOGO_BYTES) {
+          outUrl = attempt;
+          break;
+        }
+      }
+      if (!outUrl) {
+        const jpegFallback = canvas.toDataURL('image/jpeg', 0.6);
+        if (estimateDataUrlBytes(jpegFallback) <= MAX_LOGO_BYTES) {
+          outUrl = jpegFallback;
+        }
+      }
+    }
+
+    if (!outUrl || estimateDataUrlBytes(outUrl) > MAX_LOGO_BYTES) {
+      throw new Error('Rasm hajmini 500 KB dan kichraytirib bo‘lmadi. Boshqa rasm tanlang.');
+    }
+
+    return {
+      dataUrl: outUrl,
+      sizeKB: Math.max(1, Math.round(estimateDataUrlBytes(outUrl) / 1024)),
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
+  const { isIOS } = usePWAInstall();
+  const [settings, setSettings] = useState<AppSettings>(() => CollegeDataService.getSettings());
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Logo management state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const currentLogoUrl = CollegeDataService.getLogoUrl();
+  const [logoPreviewDataUrl, setLogoPreviewDataUrl] = useState<string | null>(null);
+  const [logoSizeKB, setLogoSizeKB] = useState<number | null>(null);
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const [isSavingLogo, setIsSavingLogo] = useState(false);
+
+  const handleSelectLogoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsProcessingLogo(true);
+    try {
+      const { dataUrl, sizeKB } = await resizeAndCompressLogo(file);
+      setLogoPreviewDataUrl(dataUrl);
+      setLogoSizeKB(sizeKB);
+      onShowToast(`Rasm tayyorlandi (${sizeKB} KB). "Saqlash" tugmasini bosing.`, 'info');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Rasmni qayta ishlashda xatolik', 'error');
+      setLogoPreviewDataUrl(null);
+      setLogoSizeKB(null);
+    } finally {
+      setIsProcessingLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
-  const handleResetData = () => {
-    if (
-      window.confirm(
-        'Diqqat: Barcha ma’lumotlarni dastlabki holatga (namunaviy 12-guruh IT dars jadvali va o‘quvchilar ro‘yxatiga) qaytarmoqchimisiz?'
-      )
-    ) {
-      CollegeDataService.resetToDefault();
+  const handleSaveLogo = async () => {
+    if (!logoPreviewDataUrl) return;
+    setIsSavingLogo(true);
+    try {
+      const res = await CollegeDataService.uploadLogo(logoPreviewDataUrl);
+      updateBrowserFavicon(res.logoUrl);
       setSettings(CollegeDataService.getSettings());
-      onShowToast('Barcha ma’lumotlar dastlabki holatga qaytarildi', 'info');
-      window.location.reload();
+      setLogoPreviewDataUrl(null);
+      setLogoSizeKB(null);
+      onShowToast('Texnikum logotipi saqlandi va barcha foydalanuvchilarda yangilandi!', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Logotipni saqlashda xatolik', 'error');
+    } finally {
+      setIsSavingLogo(false);
+    }
+  };
+
+  const handleResetLogo = async () => {
+    setIsSavingLogo(true);
+    try {
+      const res = await CollegeDataService.resetLogo();
+      updateBrowserFavicon(res.logoUrl);
+      setSettings(CollegeDataService.getSettings());
+      setLogoPreviewDataUrl(null);
+      setLogoSizeKB(null);
+      onShowToast('Logotip standart holatga qaytarildi', 'info');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Asliga qaytarishda xatolik', 'error');
+    } finally {
+      setIsSavingLogo(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
+    try {
+      const updated = await CollegeDataService.updateSettings(settings);
+      setSettings(updated);
+      onShowToast('Tizim sozlamalari serverda saqlandi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Sozlamalarni saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between no-print">
+      <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3 no-print">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
             <Settings className="w-5 h-5 text-blue-900 dark:text-blue-400" />
             <span>Platforma sozlamalari</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Dars vaqtlari, jadval ranglari ma’nosi, semestr hamda HTML / ZIP eksporti.
+            Logotip, dars vaqtlari, jadval ranglari ma’nosi, mobil ilova hamda HTML / ZIP eksporti.
           </p>
         </div>
 
-        <button
-          onClick={handleResetData}
-          className="py-2 px-3 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-400 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>Boshlang‘ich holatga qaytarish</span>
-        </button>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+          <ShieldCheck className="w-4 h-4 text-emerald-600" />
+          <span>Cloud Firestore himoyalangan</span>
+        </span>
+      </div>
+
+      {/* LOGOTIP MANAGEMENT CARD (ADMIN ONLY) */}
+      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <ImageIcon className="w-4 h-4 text-blue-900 dark:text-blue-400" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Logotip</h3>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            PNG, JPG, WEBP · maks. 512×512 px / 500 KB
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
+          {/* Preview Box */}
+          <div className="flex items-center gap-4">
+            <div className="w-24 h-24 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 p-1.5 flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={logoPreviewDataUrl || currentLogoUrl}
+                alt="Texnikum logotipi ko‘rinishi"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div className="text-xs space-y-1">
+              <div className="font-bold text-slate-900 dark:text-white">
+                {logoPreviewDataUrl ? 'Yangi logotip (saqlanmagan)' : 'Amaldagi logotip'}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {logoPreviewDataUrl && logoSizeKB
+                  ? `Hajmi: ${logoSizeKB} KB · 512×512 ichiga moslashtirilgan`
+                  : 'Login, yuqori panel, yon menyu, chop etish va brauzer ikonkasida ko‘rinadi.'}
+              </div>
+            </div>
+          </div>
+
+          {/* Controls */}
+          <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleSelectLogoFile}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={isProcessingLogo || isSavingLogo}
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isProcessingLogo ? 'Qayta ishlanmoqda...' : 'Rasm yuklash'}</span>
+            </button>
+
+            {logoPreviewDataUrl && (
+              <button
+                type="button"
+                disabled={isSavingLogo}
+                onClick={handleSaveLogo}
+                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSavingLogo ? 'Saqlanmoqda...' : 'Saqlash'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isSavingLogo}
+              onClick={handleResetLogo}
+              className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Asliga qaytarish</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* MOBILE APP (ANDROID APK / IPHONE) CARD */}
+      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+            <Smartphone className="w-5 h-5" />
+          </div>
+          <div className="text-xs space-y-1">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Mobil ilova (Android / iPhone)
+            </h3>
+            <p className="text-slate-600 dark:text-slate-400">
+              {isIOS
+                ? 'iPhone qurilmangizda ilova sifatida o‘rnatish uchun:'
+                : 'Sirdaryo Yuridik Texnikumi rasmiy Android ilovasini yuklab oling.'}
+            </p>
+          </div>
+        </div>
+
+        {isIOS ? (
+          <div className="px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold flex items-center gap-2 shrink-0">
+            <Share className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>Safari &gt; Ulashish &gt; Bosh ekranga qo‘shish</span>
+          </div>
+        ) : (
+          <a
+            href={ANDROID_APK_URL}
+            download="texnikum.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>Android ilovani yuklab olish</span>
+          </a>
+        )}
       </div>
 
       {/* HTML & ZIP Code Export Card */}
@@ -271,98 +536,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
           </div>
         </div>
 
-        {/* Firebase Backend Instructions & Configuration */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        {/* Server-managed Cloud Firestore Status */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-blue-900" />
               <h3 className="text-sm font-bold text-slate-900">
-                4. Firebase & Cloud Firestore integratsiyasi
+                4. Cloud Firestore & Server Xavfsizligi
               </h3>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900">
-              {settings.useFirebaseBackend ? 'Firebase faol' : 'Lokal doimiy baza faol'}
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900">
+              Server orqali faol
             </span>
           </div>
 
-          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-950 space-y-2">
-            <p className="font-bold">Firebase ma’lumotlar bazasini ulash bo‘yicha yo‘riqnoma:</p>
-            <ol className="list-decimal list-inside space-y-1 text-slate-700">
-              <li>Firebase Console (console.firebase.google.com) ga kiring va yangi loyiha oching.</li>
-              <li>Authentication bo‘limida Email/Password yoki Custom Auth yoqing.</li>
-              <li>Firestore Database bo‘limida yangi ma’lumotlar bazasini yarating.</li>
-              <li>Loyihaning ildiz papkasidagi <code className="bg-white px-1 py-0.5 rounded text-blue-800">firestore.rules</code> qoidalarini joylashtiring.</li>
-              <li>Loyiha sozlamalaridan Web App qo‘shing va quyidagi konfiguratsiya kalitlarini kiriting.</li>
-            </ol>
-            <p className="text-[11px] text-slate-500 italic mt-1">
-              Eslatma: Agar Firebase kalitlari kiritilmasa ham, tizim to‘liq ishlashda davom etadi va barcha ma’lumotlarni brauzer xotirasida avtomatik saqlab boradi.
+          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-950 space-y-1.5">
+            <p className="font-bold">Barcha ma’lumotlar server (Express + Cloud Firestore) orqali saqlanadi.</p>
+            <p className="text-slate-700 leading-relaxed">
+              Brauzerdan ma’lumotlar bazasiga to‘g‘ridan-to‘g‘ri kirish yopiq (<code className="bg-white px-1 py-0.5 rounded">firestore.rules</code>), barcha o‘zgarishlar shifrlangan sessiya cookie’si asosida tekshirilib 15 soniyalik sinxronizatsiya orqali boshqa qurilmalarga yetkaziladi.
             </p>
           </div>
-
-          <div className="flex items-center gap-3 pt-2">
-            <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-900">
-              <input
-                type="checkbox"
-                checked={settings.useFirebaseBackend}
-                onChange={(e) =>
-                  setSettings({ ...settings, useFirebaseBackend: e.target.checked })
-                }
-                className="w-4 h-4 text-blue-900 rounded-sm"
-              />
-              <span>Firebase Cloud Firestore orqali sinxronlashni yoqish</span>
-            </label>
-          </div>
-
-          {settings.useFirebaseBackend && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">API Key (apiKey)</label>
-                <input
-                  type="text"
-                  value={settings.firebaseConfig?.apiKey || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      firebaseConfig: {
-                        ...(settings.firebaseConfig || ({} as any)),
-                        apiKey: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="AIzaSy..."
-                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">Project ID</label>
-                <input
-                  type="text"
-                  value={settings.firebaseConfig?.projectId || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      firebaseConfig: {
-                        ...(settings.firebaseConfig || ({} as any)),
-                        projectId: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="sirdaryo-yt-app"
-                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-xs"
-                />
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="flex justify-end pt-3">
           <button
             type="submit"
-            className="py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+            disabled={isSaving}
+            className="py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>Sozlamalarni saqlash</span>
+            <span>{isSaving ? 'Saqlanmoqda...' : 'Sozlamalarni saqlash'}</span>
           </button>
         </div>
       </form>

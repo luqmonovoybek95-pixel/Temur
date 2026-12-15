@@ -76,6 +76,11 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
   // Material to delete confirmation
   const [materialToDelete, setMaterialToDelete] = useState<GroupMaterial | null>(null);
 
+  // Preview Modal (replaces window.open for iframe/Capacitor compatibility)
+  const [previewMaterial, setPreviewMaterial] = useState<GroupMaterial | null>(null);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+
   // Sync with storage update events
   useEffect(() => {
     const handleStorageUpdate = () => {
@@ -177,52 +182,46 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
     const reader = new FileReader();
 
     reader.onload = async () => {
-      setUploadProgress(80);
-      const base64Data = reader.result as string;
-      const targetGroup = groups.find((g) => g.id === formData.groupId);
-
-      const newMaterial: GroupMaterial = {
-        id: `mat-${Date.now()}`,
-        title: formData.title.trim(),
-        subjectName: formData.subjectName.trim(),
-        groupId: formData.groupId,
-        groupName: targetGroup?.name || 'Umumiy',
-        courseYear: formData.courseYear,
-        description: formData.description.trim(),
-        fileType: normalizedExt,
-        fileName: file.name,
-        fileSize: `${(file.size / 1024).toFixed(0)} KB`,
-        fileData: base64Data,
-        author: currentUserName || 'O‘qituvchi',
-        uploadDate: new Date().toISOString().slice(0, 10),
-      };
-
-      // Save to storage
-      CollegeDataService.saveMaterial(newMaterial);
-      setMaterials(CollegeDataService.getMaterials());
-
-      // Sync to backend /api/materials
       try {
-        const user = CollegeDataService.getCurrentUser();
-        fetch('/api/materials', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': user?.role || 'teacher',
-            'x-user-name': user?.fullName || 'Ustoz',
-          },
-          body: JSON.stringify(newMaterial),
-        }).catch(() => {});
-      } catch (err) {}
+        setUploadProgress(70);
+        const base64Data = reader.result as string;
+        const targetGroup = groups.find((g) => g.id === formData.groupId);
 
-      setUploadProgress(100);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+        const newMaterial: GroupMaterial = {
+          id: `mat-${Date.now()}`,
+          title: formData.title.trim(),
+          subjectName: formData.subjectName.trim(),
+          groupId: formData.groupId,
+          groupName: targetGroup?.name || 'Umumiy',
+          courseYear: formData.courseYear,
+          description: formData.description.trim(),
+          fileType: normalizedExt,
+          fileName: file.name,
+          fileSize:
+            file.size >= 1024 * 1024
+              ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+              : `${Math.max(1, Math.round(file.size / 1024))} KB`,
+          fileData: base64Data,
+          author: currentUserName || 'O‘qituvchi',
+          uploadDate: new Date().toISOString().slice(0, 10),
+        };
 
-      setIsUploading(false);
-      setIsUploadModalOpen(false);
-      resetForm();
+        await CollegeDataService.saveMaterial(newMaterial);
+        setMaterials(CollegeDataService.getMaterials());
+        setUploadProgress(100);
 
-      onShowToast(`«${newMaterial.title}» darsligi muvaffaqiyatli yuklandi va saqlandi!`, 'success');
+        setIsUploading(false);
+        setIsUploadModalOpen(false);
+        resetForm();
+
+        onShowToast(`«${newMaterial.title}» darsligi serverda muvaffaqiyatli saqlandi!`, 'success');
+      } catch (err) {
+        setIsUploading(false);
+        onShowToast(
+          err instanceof Error ? err.message : 'Materialni saqlashda xatolik yuz berdi',
+          'error'
+        );
+      }
     };
 
     reader.onerror = () => {
@@ -233,41 +232,52 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleDownload = (mat: GroupMaterial) => {
-    if (mat.fileData) {
+  const handleDownload = async (mat: GroupMaterial) => {
+    try {
+      const fileData = mat.fileData || (await CollegeDataService.fetchMaterialFile(mat.id));
+      if (!fileData) {
+        onShowToast('Ushbu fayl uchun ma’lumot topilmadi', 'error');
+        return;
+      }
       const link = document.createElement('a');
-      link.href = mat.fileData;
+      link.href = fileData;
       link.download = mat.fileName || `${mat.title}.${mat.fileType}`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       onShowToast(`«${mat.title}» fayli yuklab olinmoqda`, 'info');
-    } else {
-      onShowToast('Ushbu fayl uchun to‘g‘ridan-to‘g‘ri ma’lumot topilmadi', 'error');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Faylni yuklab olishda xatolik', 'error');
     }
   };
 
-  const handleOpenFile = (mat: GroupMaterial) => {
-    if (mat.fileData) {
-      const newTab = window.open();
-      if (newTab) {
-        newTab.document.write(
-          `<html><head><title>${mat.title}</title></head><body style="margin:0;padding:20px;font-family:sans-serif;background:#0f172a;color:#fff;display:flex;flex-direction:column;align-items:center;"><h2>${mat.title}</h2><p>${mat.subjectName} · Muallif: ${mat.author}</p><iframe src="${mat.fileData}" style="width:90vw;height:85vh;border:none;background:#fff;border-radius:12px;"></iframe></body></html>`
-        );
-      } else {
-        handleDownload(mat);
+  const handleOpenFile = async (mat: GroupMaterial) => {
+    setPreviewMaterial(mat);
+    setPreviewDataUrl(mat.fileData || null);
+    if (!mat.fileData) {
+      setIsLoadingPreview(true);
+      try {
+        const dataUrl = await CollegeDataService.fetchMaterialFile(mat.id);
+        setPreviewDataUrl(dataUrl);
+      } catch (err) {
+        onShowToast(err instanceof Error ? err.message : 'Faylni ochishda xatolik', 'error');
+        setPreviewMaterial(null);
+      } finally {
+        setIsLoadingPreview(false);
       }
-    } else {
-      handleDownload(mat);
     }
   };
 
-  const confirmDeleteMaterial = () => {
+  const confirmDeleteMaterial = async () => {
     if (!materialToDelete) return;
-    CollegeDataService.deleteMaterial(materialToDelete.id);
-    setMaterials(CollegeDataService.getMaterials());
-    onShowToast(`«${materialToDelete.title}» darsligi o‘chirildi`, 'info');
-    setMaterialToDelete(null);
+    try {
+      await CollegeDataService.deleteMaterial(materialToDelete.id);
+      setMaterials(CollegeDataService.getMaterials());
+      onShowToast(`«${materialToDelete.title}» darsligi o‘chirildi`, 'info');
+      setMaterialToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'O‘chirishda xatolik yuz berdi', 'error');
+    }
   };
 
   // Filtered materials
@@ -718,6 +728,77 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
                 <span>Ha, darslikni o‘chirish</span>
               </button>
             </div>
+          </div>
+        </Modal>
+      )}
+      {/* Preview Modal */}
+      {previewMaterial && (
+        <Modal
+          isOpen={!!previewMaterial}
+          onClose={() => {
+            setPreviewMaterial(null);
+            setPreviewDataUrl(null);
+          }}
+          title={previewMaterial.title}
+          maxWidth="max-w-3xl"
+        >
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between text-slate-500">
+              <span>
+                {previewMaterial.subjectName} · {previewMaterial.author}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleDownload(previewMaterial)}
+                className="px-3 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Yuklab olish</span>
+              </button>
+            </div>
+
+            {isLoadingPreview ? (
+              <div className="h-64 flex flex-col items-center justify-center gap-2 text-slate-500">
+                <Loader2 className="w-6 h-6 animate-spin text-blue-900" />
+                <span>Fayl yuklanmoqda...</span>
+              </div>
+            ) : previewDataUrl ? (
+              previewMaterial.fileType === 'jpg' || previewMaterial.fileType === 'png' ? (
+                <div className="bg-slate-900 rounded-xl p-2 flex justify-center max-h-[70vh] overflow-auto">
+                  <img
+                    src={previewDataUrl}
+                    alt={previewMaterial.title}
+                    className="max-w-full max-h-[65vh] object-contain rounded-lg"
+                  />
+                </div>
+              ) : previewMaterial.fileType === 'pdf' ? (
+                <iframe
+                  src={previewDataUrl}
+                  title={previewMaterial.title}
+                  className="w-full h-[65vh] rounded-xl border border-slate-200 bg-white"
+                />
+              ) : (
+                <div className="p-8 bg-slate-50 rounded-xl border border-slate-200 text-center space-y-3">
+                  <FileText className="w-10 h-10 text-blue-900 mx-auto" />
+                  <p className="font-bold text-slate-800">
+                    «{previewMaterial.fileName}» ({previewMaterial.fileSize})
+                  </p>
+                  <p className="text-slate-500">
+                    Ushbu formatdagi hujjatni to‘liq ko‘rish uchun yuklab oling.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(previewMaterial)}
+                    className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Faylni yuklab olish</span>
+                  </button>
+                </div>
+              )
+            ) : (
+              <div className="p-8 text-center text-slate-400">Fayl ma’lumoti topilmadi.</div>
+            )}
           </div>
         </Modal>
       )}

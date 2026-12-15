@@ -1,7 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Student, Group, Teacher, ShowToastFn } from '../../types';
+import * as XLSX from 'xlsx';
+import { Student, Group, Teacher, GeneratedCredential, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
 import { Modal } from '../common/Modal';
+import { CredentialPrintModal } from '../common/CredentialPrintModal';
 import {
   GraduationCap,
   Plus,
@@ -10,20 +12,26 @@ import {
   Download,
   Edit2,
   Trash2,
-  CheckCircle,
   Users,
   Layers,
   Briefcase,
   UserCheck,
   ShieldCheck,
-  Sparkles,
   Phone,
-  AlertCircle,
   CheckCircle2,
+  KeyRound,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface StudentsManagerProps {
   onShowToast: ShowToastFn;
+}
+
+interface ExcelStudentPreviewRow {
+  fullName: string;
+  groupName: string;
+  phone: string;
+  login?: string;
 }
 
 export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast }) => {
@@ -41,22 +49,29 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [formData, setFormData] = useState<Partial<Student>>({
     fullName: '',
-    groupId: groups[0]?.id || 'grp-12',
+    groupId: groups[0]?.id || '',
     login: '',
     phone: '',
     status: 'Faol',
   });
-  const [studentPassword, setStudentPassword] = useState('student123');
+  const [studentPassword, setStudentPassword] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Quick group creation from inside student modal
   const [isQuickGroupOpen, setIsQuickGroupOpen] = useState(false);
   const [quickGroupName, setQuickGroupName] = useState('');
-  const [quickGroupSpecialty, setQuickGroupSpecialty] = useState('Kompyuter tarmoqlari va IT');
+  const [quickGroupSpecialty, setQuickGroupSpecialty] = useState('Yurisprudensiya');
   const [quickGroupCourse, setQuickGroupCourse] = useState(1);
 
   // Delete Modal
   const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
+
+  // Excel Import & Printable Credentials
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importRows, setImportRows] = useState<ExcelStudentPreviewRow[]>([]);
+  const [isImporting, setIsImporting] = useState(false);
+  const [generatedCredentials, setGeneratedCredentials] = useState<GeneratedCredential[]>([]);
+  const [isCredentialModalOpen, setIsCredentialModalOpen] = useState(false);
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -145,23 +160,19 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     setEditingStudent(null);
     setFormData({
       fullName: '',
-      groupId: groups[0]?.id || 'grp-12',
+      groupId: groups[0]?.id || '',
       login: '',
       phone: '+998 ',
       status: 'Faol',
     });
-    setStudentPassword('student123');
+    setStudentPassword('');
     setIsModalOpen(true);
   };
 
   const openEditModal = (s: Student) => {
     setEditingStudent(s);
     setFormData(s);
-    const existingUsers = CollegeDataService.getUsers();
-    const user = existingUsers.find(
-      (u) => u.linkedEntityId === s.id || u.login.toLowerCase() === s.login.toLowerCase()
-    );
-    setStudentPassword(user?.passwordHash || 'student123');
+    setStudentPassword('');
     setIsModalOpen(true);
   };
 
@@ -170,8 +181,6 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
       .toLowerCase()
       .trim()
       .replace(/['`ʻ’]/g, '')
-      .replace(/sh/g, 'sh')
-      .replace(/ch/g, 'ch')
       .replace(/[^a-z0-9\s]/g, '')
       .split(/\s+/)
       .slice(0, 2)
@@ -179,7 +188,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
       .slice(0, 20);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.fullName || !formData.login) {
       onShowToast('F.I.Sh va login kiritilishi shart', 'error');
@@ -190,7 +199,6 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     const allUsers = CollegeDataService.getUsers();
     const allStudents = CollegeDataService.getStudents();
 
-    // 53. TAKRORLANMAYDIGAN LOGIN TEKSHIRUVI
     const isLoginTaken =
       allStudents.some(
         (s) => s.login.toLowerCase() === cleanLogin && (!editingStudent || s.id !== editingStudent.id)
@@ -203,7 +211,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
     if (isLoginTaken) {
       onShowToast(
-        `"${cleanLogin}" logini tizimda allaqachon mavjud! Iltimos, boshqa takrorlanmaydigan login kiriting.`,
+        `"${cleanLogin}" logini tizimda allaqachon mavjud! Iltimos, boshqa login kiriting.`,
         'error'
       );
       return;
@@ -217,95 +225,76 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
     setIsSaving(true);
 
-    if (editingStudent) {
-      const updated: Student = {
-        ...editingStudent,
-        fullName: formData.fullName.trim(),
-        groupId: groupObj.id,
-        groupName: groupObj.name,
-        login: cleanLogin,
-        phone: formData.phone?.trim() || '—',
-        status: (formData.status as any) || 'Faol',
-      };
-      CollegeDataService.saveStudent(updated);
+    try {
+      const payload: Student & { password?: string } = editingStudent
+        ? {
+            ...editingStudent,
+            fullName: formData.fullName.trim(),
+            groupId: groupObj.id,
+            groupName: groupObj.name,
+            login: cleanLogin,
+            phone: formData.phone?.trim() || '—',
+            status: (formData.status as Student['status']) || 'Faol',
+          }
+        : {
+            id: `std-${Date.now()}`,
+            fullName: formData.fullName.trim(),
+            groupId: groupObj.id,
+            groupName: groupObj.name,
+            login: cleanLogin,
+            phone: formData.phone?.trim() || '—',
+            status: (formData.status as Student['status']) || 'Faol',
+            averageGrade: 0,
+            attendancePercent: 100,
+            createdAt: new Date().toISOString().slice(0, 10),
+          };
 
-      // User hisobini ham bir vaqtning o‘zida yangilash
-      const existingUser = allUsers.find(
-        (u) => u.linkedEntityId === updated.id || u.login.toLowerCase() === editingStudent.login.toLowerCase()
-      );
-
-      if (existingUser) {
-        CollegeDataService.saveUser({
-          ...existingUser,
-          fullName: updated.fullName,
-          login: cleanLogin,
-          passwordHash: studentPassword.trim() || existingUser.passwordHash,
-          isActive: updated.status === 'Faol',
-        });
-      } else {
-        CollegeDataService.saveUser({
-          id: `usr-${updated.id}`,
-          login: cleanLogin,
-          passwordHash: studentPassword.trim() || 'student123',
-          fullName: updated.fullName,
-          role: 'student',
-          isActive: updated.status === 'Faol',
-          linkedEntityId: updated.id,
-          createdAt: new Date().toISOString().slice(0, 10),
-        });
+      if (studentPassword.trim()) {
+        payload.password = studentPassword.trim();
       }
 
-      onShowToast(`"${updated.fullName}" talaba ${groupObj.name}ga muvaffaqiyatli biriktirildi`, 'success');
-    } else {
-      const created: Student = {
-        id: `std-${Date.now()}`,
-        fullName: formData.fullName.trim(),
-        groupId: groupObj.id,
-        groupName: groupObj.name,
-        login: cleanLogin,
-        phone: formData.phone?.trim() || '—',
-        status: (formData.status as any) || 'Faol',
-        averageGrade: 0,
-        attendancePercent: 100,
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
-      CollegeDataService.saveStudent(created);
+      const res = await CollegeDataService.saveStudent(payload);
+      setStudents(CollegeDataService.getStudents());
+      setIsModalOpen(false);
 
-      // Yangi foydalanuvchi hisobini ochish
-      CollegeDataService.saveUser({
-        id: `usr-${created.id}`,
-        login: created.login,
-        passwordHash: studentPassword.trim() || 'student123',
-        fullName: created.fullName,
-        role: 'student',
-        isActive: true,
-        linkedEntityId: created.id,
-        createdAt: new Date().toISOString().slice(0, 10),
-      });
-
-      // Server-side audit sync
-      fetch('/api/admin/students', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-role': 'admin',
-          'x-user-name': 'Admin',
-        },
-        body: JSON.stringify(created),
-      }).catch(() => {});
+      if (res.generatedCredential) {
+        setGeneratedCredentials([res.generatedCredential]);
+        setIsCredentialModalOpen(true);
+      }
 
       onShowToast(
-        `"${created.fullName}" ${groupObj.name}ga biriktirildi (login: ${created.login}, parol: ${studentPassword || 'student123'})`,
+        editingStudent
+          ? `"${payload.fullName}" ma’lumotlari saqlandi`
+          : `"${payload.fullName}" ${groupObj.name}ga qo‘shildi va serverda saqlandi`,
         'success'
       );
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Talabani saqlashda xatolik yuz berdi', 'error');
+    } finally {
+      setIsSaving(false);
     }
-
-    setStudents(CollegeDataService.getStudents());
-    setIsSaving(false);
-    setIsModalOpen(false);
   };
 
-  const handleCreateQuickGroup = (e: React.FormEvent) => {
+  const handleResetPassword = async (student: Student) => {
+    const users = CollegeDataService.getUsers();
+    const linked = users.find(
+      (u) => u.linkedEntityId === student.id || u.login.toLowerCase() === student.login.toLowerCase()
+    );
+    if (!linked) {
+      onShowToast('Ushbu talaba uchun foydalanuvchi hisobi topilmadi', 'error');
+      return;
+    }
+    try {
+      const cred = await CollegeDataService.resetUserPassword(linked.id);
+      setGeneratedCredentials([cred]);
+      setIsCredentialModalOpen(true);
+      onShowToast(`"${student.fullName}" uchun yangi vaqtinchalik parol yaratildi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Parolni yangilashda xatolik', 'error');
+    }
+  };
+
+  const handleCreateQuickGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = quickGroupName.trim();
     if (!name) {
@@ -316,7 +305,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     const newGroup: Group = {
       id: `grp-${Date.now()}`,
       name,
-      specialty: quickGroupSpecialty.trim() || 'Kompyuter tarmoqlari va IT',
+      specialty: quickGroupSpecialty.trim() || 'Yurisprudensiya',
       courseYear: quickGroupCourse,
       academicYear: '2026-2027',
       semester: 1,
@@ -324,119 +313,150 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
       curatorName: 'Sinf kuratori hali tayinlanmagan',
     };
 
-    CollegeDataService.saveGroup(newGroup);
-
-    // Sync with server
-    fetch('/api/groups', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-user-role': 'admin',
-        'x-user-name': 'Admin',
-      },
-      body: JSON.stringify(newGroup),
-    }).catch(() => {});
-
-    const updatedGroups = CollegeDataService.getGroups();
-    setGroups(updatedGroups);
-    setFormData((prev) => ({ ...prev, groupId: newGroup.id }));
-    setIsQuickGroupOpen(false);
-    setQuickGroupName('');
-    onShowToast(`"${newGroup.name}" guruhi muvaffaqiyatli yaratildi va o‘quvchiga tanlandi`, 'success');
+    try {
+      await CollegeDataService.saveGroup(newGroup);
+      setGroups(CollegeDataService.getGroups());
+      setFormData((prev) => ({ ...prev, groupId: newGroup.id }));
+      setIsQuickGroupOpen(false);
+      setQuickGroupName('');
+      onShowToast(`"${newGroup.name}" guruhi muvaffaqiyatli yaratildi va saqlandi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Guruh yaratishda xatolik', 'error');
+    }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!studentToDelete) return;
-    CollegeDataService.deleteStudent(studentToDelete.id);
-    setStudents(CollegeDataService.getStudents());
-    onShowToast(`"${studentToDelete.fullName}" talaba o‘chirildi`, 'info');
-    setStudentToDelete(null);
+    try {
+      await CollegeDataService.deleteStudent(studentToDelete.id);
+      setStudents(CollegeDataService.getStudents());
+      onShowToast(`"${studentToDelete.fullName}" talaba o‘chirildi`, 'info');
+      setStudentToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'O‘chirishda xatolik yuz berdi', 'error');
+    }
   };
 
-  // CSV Import
-  const handleCSVImport = () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.csv';
-    input.onchange = (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
+  // Excel (.xlsx / .xls / .csv) Import File Handler
+  const handleSelectExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        try {
-          const content = event.target?.result as string;
-          const lines = content.split('\n').filter((l) => l.trim().length > 0);
-          let count = 0;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const data = new Uint8Array(evt.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '' });
 
-          lines.slice(1).forEach((line) => {
-            const parts = line.split(',').map((p) => p.replace(/"/g, '').trim());
-            if (parts.length >= 2) {
-              const fullName = parts[0];
-              const groupName = parts[1] || '12-guruh';
-              const phone = parts[2] || '+998 90 000 00 00';
-              const login = fullName
-                .toLowerCase()
-                .replace(/[^a-z0-9]/g, '_')
-                .slice(0, 15);
+        const parsed: ExcelStudentPreviewRow[] = [];
+        for (const r of jsonRows) {
+          const keys = Object.keys(r);
+          const getVal = (candidates: string[]) => {
+            const matchKey = keys.find((k) =>
+              candidates.some((c) => k.toLowerCase().includes(c))
+            );
+            return matchKey ? String(r[matchKey]).trim() : '';
+          };
+          const fullName = getVal(['f.i.sh', 'fish', 'ism', 'name', 'talaba', 'o‘quvchi', "o'quvchi"]);
+          const groupName = getVal(['guruh', 'group']) || groups[0]?.name || '';
+          const phone = getVal(['tel', 'phone', 'raqam']) || '+998 ';
+          const login = getVal(['login', 'user']);
 
-              const grp = groups.find((g) => g.name === groupName) || groups[0];
-
-              const newStd: Student = {
-                id: `std-imp-${Date.now()}-${count}`,
-                fullName,
-                groupId: grp.id,
-                groupName: grp.name,
-                login,
-                phone,
-                status: 'Faol',
-                averageGrade: 4.5,
-                attendancePercent: 95,
-                createdAt: new Date().toISOString().slice(0, 10),
-              };
-              CollegeDataService.saveStudent(newStd);
-              count++;
-            }
-          });
-
-          setStudents(CollegeDataService.getStudents());
-          onShowToast(`${count} ta talaba CSV faylidan muvaffaqiyatli import qilindi`, 'success');
-        } catch (err) {
-          onShowToast('Faylni o‘qishda xatolik yuz berdi', 'error');
+          if (fullName) {
+            parsed.push({ fullName, groupName, phone, ...(login ? { login } : {}) });
+          }
         }
-      };
-      reader.readAsText(file);
+
+        if (parsed.length === 0) {
+          onShowToast('Faylda mos keluvchi talaba qatorlari topilmadi (F.I.Sh ustuni majburiy)', 'error');
+          return;
+        }
+        setImportRows(parsed);
+      } catch {
+        onShowToast('Excel faylini o‘qishda xatolik yuz berdi', 'error');
+      }
     };
-    input.click();
+    reader.readAsArrayBuffer(file);
   };
 
-  const handleExportCSV = () => {
-    const rows = [
-      ['№', 'F.I.SH', 'Guruh', 'Kurs', 'Sinf kuratori', 'Login', 'Telefon', 'Holat', 'O‘rtacha baho', 'Davomat %'],
+  const handleDownloadSampleExcel = () => {
+    const sample = [
+      {
+        'F.I.Sh': 'Karimov Sardorbek Akmalovich',
+        Guruh: groups[0]?.name || '12-guruh',
+        Telefon: '+998 90 123 45 67',
+        Login: 'sardor_karimov',
+      },
+      {
+        'F.I.Sh': 'Toshmatova Madina Ilhomovna',
+        Guruh: groups[0]?.name || '12-guruh',
+        Telefon: '+998 91 234 56 78',
+        Login: '',
+      },
     ];
-    filteredStudents.forEach((s, idx) => {
+    const ws = XLSX.utils.json_to_sheet(sample);
+    ws['!cols'] = [{ wch: 32 }, { wch: 16 }, { wch: 18 }, { wch: 20 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Namuna');
+    XLSX.writeFile(wb, 'talabalar-import-namuna.xlsx');
+  };
+
+  const handleConfirmExcelImport = async () => {
+    if (importRows.length === 0) return;
+    setIsImporting(true);
+    try {
+      const res = await CollegeDataService.importStudentsExcel(importRows);
+      setStudents(CollegeDataService.getStudents());
+      setIsImportModalOpen(false);
+      setImportRows([]);
+      onShowToast(`${res.data.length} ta talaba Excel’dan muvaffaqiyatli yuklandi!`, 'success');
+      if (res.credentials && res.credentials.length > 0) {
+        setGeneratedCredentials(res.credentials);
+        setIsCredentialModalOpen(true);
+      }
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Excel importda xatolik yuz berdi', 'error');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleExportExcel = () => {
+    const rows = filteredStudents.map((s, idx) => {
       const g = getStudentGroup(s.groupId);
-      rows.push([
-        String(idx + 1),
-        s.fullName,
-        s.groupName,
-        `${g?.courseYear || 1}-kurs`,
-        g?.curatorName || 'Tayinlanmagan',
-        s.login,
-        s.phone,
-        s.status,
-        String(s.averageGrade),
-        `${s.attendancePercent}%`,
-      ]);
+      return {
+        '№': idx + 1,
+        'F.I.Sh': s.fullName,
+        Guruh: s.groupName,
+        Kurs: `${g?.courseYear || 1}-kurs`,
+        'Sinf kuratori': g?.curatorName || 'Tayinlanmagan',
+        Login: s.login,
+        Telefon: s.phone,
+        Holat: s.status,
+        'O‘rtacha baho': s.averageGrade,
+        'Davomat %': `${s.attendancePercent}%`,
+      };
     });
-    const csvContent =
-      'data:text/csv;charset=utf-8,\uFEFF' +
-      rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `TEXNIKUM_TALABALARI_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    onShowToast('Talabalar ro‘yxati CSV formatida yuklab olindi', 'success');
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 30 },
+      { wch: 14 },
+      { wch: 10 },
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 12 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Talabalar');
+    XLSX.writeFile(wb, `texnikum-talabalari-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    onShowToast('Talabalar ro‘yxati Excel formatida yuklab olindi', 'success');
   };
 
   return (
@@ -598,21 +618,24 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
           <div className="flex items-center gap-2">
             <button
-              onClick={handleCSVImport}
-              className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="CSV orqali yuklash"
+              onClick={() => {
+                setImportRows([]);
+                setIsImportModalOpen(true);
+              }}
+              className="py-1.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="Excel (.xlsx) orqali yuklash"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">CSV import</span>
+              <span>Excel import</span>
             </button>
 
             <button
-              onClick={handleExportCSV}
+              onClick={handleExportExcel}
               className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="CSV eksport"
+              title="Excel eksport"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">CSV eksport</span>
+              <span>Excel eksport</span>
             </button>
           </div>
         </div>
@@ -739,6 +762,14 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
+                            onClick={() => handleResetPassword(s)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                            title="Vaqtinchalik parolni yangilash"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditModal(s)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
                             title="Tahrirlash"
@@ -839,6 +870,14 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                   </div>
 
                   <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleResetPassword(s)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50"
+                      title="Parolni yangilash"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditModal(s)}
@@ -981,17 +1020,19 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
               <div>
                 <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Tizim paroli
+                  {editingStudent ? 'Yangi parol (ixtiyoriy)' : 'Boshlang‘ich parol (ixtiyoriy)'}
                 </label>
                 <input
                   type="text"
                   value={studentPassword}
                   onChange={(e) => setStudentPassword(e.target.value)}
-                  placeholder="student123"
+                  placeholder="Bo‘sh qolsa tasodifiy parol beriladi"
                   className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <span className="text-[10px] text-slate-400 mt-1 block">
-                  O‘quvchi kirishi uchun boshlang‘ich parol
+                  {editingStudent
+                    ? 'O‘zgartirmaslik uchun bo‘sh qoldiring'
+                    : 'Birinchi kirishda almashtirish majburiy bo‘ladi'}
                 </span>
               </div>
             </div>
@@ -1105,6 +1146,84 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
         </Modal>
       )}
 
+      {/* EXCEL IMPORT MODALI */}
+      {isImportModalOpen && (
+        <Modal
+          isOpen={isImportModalOpen}
+          onClose={() => !isImporting && setIsImportModalOpen(false)}
+          title="O‘quvchilarni Excel fayldan import qilish"
+          maxWidth="max-w-2xl"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="font-bold">Ustunlar: F.I.Sh | Guruh | Telefon | Login (ixtiyoriy)</span>
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleExcel}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-blue-300 text-blue-900 font-bold hover:bg-blue-100 flex items-center gap-1 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Namuna fayl (.xlsx)</span>
+                </button>
+              </div>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleSelectExcelFile}
+                className="w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-900 file:text-white hover:file:bg-blue-800 cursor-pointer"
+              />
+            </div>
+
+            {importRows.length > 0 && (
+              <div className="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-[11px] font-bold text-slate-700 border-b border-slate-200">
+                      <th className="py-2 px-3">#</th>
+                      <th className="py-2 px-3">F.I.Sh</th>
+                      <th className="py-2 px-3">Guruh</th>
+                      <th className="py-2 px-3">Telefon</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {importRows.map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="py-1.5 px-3 text-slate-400 font-bold">{idx + 1}</td>
+                        <td className="py-1.5 px-3 font-bold text-slate-900">{row.fullName}</td>
+                        <td className="py-1.5 px-3 text-slate-700">{row.groupName}</td>
+                        <td className="py-1.5 px-3 text-slate-500">{row.phone}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => setIsImportModalOpen(false)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={isImporting || importRows.length === 0}
+                onClick={handleConfirmExcelImport}
+                className="px-5 py-2 rounded-xl font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isImporting
+                  ? 'Yuklanmoqda...'
+                  : `${importRows.length} ta talabani import qilish`}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* TALABANI O‘CHIRISHNI TASDIQLASH MODALI */}
       {studentToDelete && (
         <Modal
@@ -1143,6 +1262,15 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
           </div>
         </Modal>
       )}
+
+      {/* LOGIN VA VAQTINCHALIK PAROLLAR RO'YXATI (CHOP ETISH / EXCEL) */}
+      <CredentialPrintModal
+        isOpen={isCredentialModalOpen}
+        onClose={() => setIsCredentialModalOpen(false)}
+        credentials={generatedCredentials}
+        collegeName={CollegeDataService.getSettings().collegeName}
+        logoUrl={CollegeDataService.getLogoUrl()}
+      />
     </div>
   );
 };

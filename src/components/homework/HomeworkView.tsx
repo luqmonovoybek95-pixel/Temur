@@ -22,9 +22,11 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [hwToDelete, setHwToDelete] = useState<string | null>(null);
   const [formData, setFormData] = useState<Partial<HomeworkItem>>({
-    groupId: groups[0]?.id || 'grp-12',
-    subjectId: subjects[0]?.id || 'subj-it',
+    groupId: groups[0]?.id || '',
+    subjectId: subjects[0]?.id || '',
     topic: '',
     description: '',
     dueDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
@@ -48,7 +50,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
     return true;
   });
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.topic || !formData.description) {
       onShowToast('Mavzu va tavsif kiritilishi shart', 'error');
@@ -57,15 +59,20 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
 
     const grp = groups.find((g) => g.id === formData.groupId) || groups[0];
     const sb = subjects.find((s) => s.id === formData.subjectId) || subjects[0];
+    if (!grp || !sb) {
+      onShowToast('Avval guruh va fan mavjudligiga ishonch hosil qiling', 'error');
+      return;
+    }
 
+    const actor = CollegeDataService.getCurrentUser();
     const newItem: HomeworkItem = {
       id: `hw-${Date.now()}`,
       groupId: grp.id,
       groupName: grp.name,
       subjectId: sb.id,
       subjectName: sb.name,
-      teacherId: 't-1',
-      teacherName: 'O‘qituvchi',
+      teacherId: actor?.linkedEntityId || actor?.id || role,
+      teacherName: actor?.fullName || 'O‘qituvchi',
       dateAssigned: new Date().toISOString().slice(0, 10),
       dueDate: formData.dueDate || new Date().toISOString().slice(0, 10),
       topic: formData.topic.trim(),
@@ -74,18 +81,29 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
       status: 'Faol',
     };
 
-    CollegeDataService.saveHomework(newItem);
-    setHomeworks(CollegeDataService.getHomeworks());
-    setIsModalOpen(false);
-    onShowToast('Yangi uyga vazifa muvaffaqiyatli yuklandi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveHomework(newItem);
+      setHomeworks(CollegeDataService.getHomeworks());
+      setIsModalOpen(false);
+      setFormData((prev) => ({ ...prev, topic: '', description: '', fileAttachment: '' }));
+      onShowToast('Yangi uyga vazifa serverda saqlandi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Vazifani saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    if (role === 'student') return;
-    if (window.confirm('Vazifani o‘chirishni tasdiqlaysizmi?')) {
-      CollegeDataService.deleteHomework(id);
+  const confirmDelete = async () => {
+    if (role === 'student' || !hwToDelete) return;
+    try {
+      await CollegeDataService.deleteHomework(hwToDelete);
       setHomeworks(CollegeDataService.getHomeworks());
       onShowToast('Vazifa o‘chirildi', 'info');
+      setHwToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Vazifani o‘chirishda xatolik', 'error');
     }
   };
 
@@ -134,8 +152,8 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                     </span>
                     {role !== 'student' && (
                       <button
-                        onClick={() => handleDelete(hw.id)}
-                        className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
+                        onClick={() => setHwToDelete(hw.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -282,12 +300,41 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white disabled:opacity-50 cursor-pointer"
               >
-                Vazifani e’lon qilish
+                {isSaving ? 'Saqlanmoqda...' : 'Vazifani e’lon qilish'}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {hwToDelete && (
+        <Modal
+          isOpen={!!hwToDelete}
+          onClose={() => setHwToDelete(null)}
+          title="Vazifani o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700">Ushbu uyga vazifani tizimdan o‘chirmoqchimisiz?</p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setHwToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Ha, o‘chirish
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

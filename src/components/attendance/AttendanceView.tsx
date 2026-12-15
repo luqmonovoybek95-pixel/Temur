@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import { AttendanceRecord, Group, Subject, UserRole, AttendanceStatus, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
-import { Filter, Download, Printer, UserCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Download, Printer, UserCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface AttendanceViewProps {
   role: UserRole;
@@ -65,29 +66,47 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const absentCount = filteredList.filter((a) => a.status === 'Kelmadi').length;
   const rate = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 100;
 
-  const cycleStatus = (record: AttendanceRecord) => {
+  const cycleStatus = async (record: AttendanceRecord) => {
     if (role === 'student') return;
     const states: AttendanceStatus[] = ['Keldi', 'Sababli', 'Kelmadi'];
     const nextIdx = (states.indexOf(record.status) + 1) % states.length;
     const nextStatus = states[nextIdx];
     const updated = { ...record, status: nextStatus, updatedAt: new Date().toISOString() };
-    CollegeDataService.saveAttendance(updated);
-    setAttendance(CollegeDataService.getAttendance());
-    onShowToast(`Holat o‘zgartirildi: ${nextStatus === 'Sababli' ? 'Sababli kelmadi' : nextStatus}`, 'success');
+    try {
+      await CollegeDataService.saveAttendance(updated);
+      setAttendance(CollegeDataService.getAttendance());
+      onShowToast(`Holat saqlandi: ${nextStatus === 'Sababli' ? 'Sababli kelmadi' : nextStatus}`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Davomat holatini saqlashda xatolik', 'error');
+    }
   };
 
-  const handleExportCSV = () => {
-    const rows = [['O‘quvchi', 'Guruh', 'Fan', 'Sana', 'Juftlik', 'Holat', 'O‘qituvchi']];
-    filteredList.forEach((r) => {
-      const statusLabel = r.status === 'Sababli' ? 'Sababli kelmadi' : r.status;
-      rows.push([r.studentName, r.groupName, r.subjectName, r.date, String(r.pairNumber), statusLabel, r.teacherName]);
-    });
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `DAVOMAT_HISOBOTI_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    onShowToast('Davomat hisoboti CSV formatida yuklandi', 'success');
+  const handleExportExcel = () => {
+    const rows = filteredList.map((r, idx) => ({
+      '№': idx + 1,
+      'O‘quvchi': r.studentName,
+      Guruh: r.groupName,
+      Fan: r.subjectName,
+      Sana: r.date,
+      Juftlik: `${r.pairNumber}-juftlik`,
+      Holat: r.status === 'Sababli' ? 'Sababli kelmadi' : r.status,
+      'O‘qituvchi': r.teacherName,
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 28 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 24 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Davomat');
+    XLSX.writeFile(wb, `davomat-hisoboti-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    onShowToast('Davomat hisoboti Excel formatida yuklandi', 'success');
   };
 
   const getStatusBadge = (status: AttendanceStatus) => {
@@ -205,11 +224,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
         <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
           <button
-            onClick={handleExportCSV}
-            className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+            onClick={handleExportExcel}
+            className="py-1.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-4 h-4" />
-            <span>CSV</span>
+            <span>Excel (.xlsx)</span>
           </button>
           <button
             onClick={() => window.print()}

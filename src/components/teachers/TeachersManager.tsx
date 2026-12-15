@@ -1,8 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { Teacher, Subject, Group, TimetableLesson, ShowToastFn } from '../../types';
+import {
+  Teacher,
+  Subject,
+  Group,
+  TimetableLesson,
+  GeneratedCredential,
+  ShowToastFn,
+} from '../../types';
 import { CollegeDataService } from '../../services/storage';
 import { Modal } from '../common/Modal';
-import { Briefcase, Plus, Search, Calendar, Edit2, Trash2, BookOpen, Layers } from 'lucide-react';
+import { CredentialPrintModal } from '../common/CredentialPrintModal';
+import { Plus, Search, Calendar, Edit2, Trash2, KeyRound } from 'lucide-react';
 
 interface TeachersManagerProps {
   onShowToast: ShowToastFn;
@@ -12,12 +20,18 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
   const [teachers, setTeachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
-  const [timetable, setTimetable] = useState<TimetableLesson[]>(() => CollegeDataService.getTimetable());
+  const [timetable, setTimetable] = useState<TimetableLesson[]>(() =>
+    CollegeDataService.getTimetable()
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewingTeacher, setViewingTeacher] = useState<Teacher | null>(null);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [teacherToDelete, setTeacherToDelete] = useState<Teacher | null>(null);
+  const [teacherPassword, setTeacherPassword] = useState('');
+  const [credentialsToPrint, setCredentialsToPrint] = useState<GeneratedCredential[]>([]);
 
   const [formData, setFormData] = useState<Partial<Teacher>>({
     fullName: '',
@@ -57,14 +71,15 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
 
   const openAddModal = () => {
     setEditingTeacher(null);
+    setTeacherPassword('');
     setFormData({
       fullName: '',
       login: '',
       phone: '+998 ',
       email: '',
       degree: 'O‘qituvchi',
-      subjectNames: [subjects[0]?.name || ''],
-      groupNames: [groups[0]?.name || ''],
+      subjectNames: subjects[0]?.name ? [subjects[0].name] : [],
+      groupNames: groups[0]?.name ? [groups[0].name] : [],
       status: 'Faol',
     });
     setIsModalOpen(true);
@@ -72,72 +87,94 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
 
   const openEditModal = (t: Teacher) => {
     setEditingTeacher(t);
+    setTeacherPassword('');
     setFormData(t);
     setIsModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.fullName || !formData.login) {
+    if (!formData.fullName?.trim() || !formData.login?.trim()) {
       onShowToast('F.I.Sh va login kiritilishi shart', 'error');
       return;
     }
 
-    if (editingTeacher) {
-      const updated: Teacher = {
-        ...editingTeacher,
-        fullName: formData.fullName.trim(),
-        login: formData.login.trim().toLowerCase(),
-        phone: formData.phone?.trim() || '—',
-        email: formData.email?.trim() || `${formData.login}@syt.uz`,
-        degree: formData.degree || 'O‘qituvchi',
-        subjectNames: formData.subjectNames || [],
-        groupNames: formData.groupNames || [],
-        status: (formData.status as any) || 'Faol',
-      };
-      CollegeDataService.saveTeacher(updated);
-      onShowToast('O‘qituvchi ma’lumotlari yangilandi', 'success');
-    } else {
-      const created: Teacher = {
-        id: `t-${Date.now()}`,
-        fullName: formData.fullName.trim(),
-        login: formData.login.trim().toLowerCase(),
-        phone: formData.phone?.trim() || '—',
-        email: formData.email?.trim() || `${formData.login}@syt.uz`,
-        degree: formData.degree || 'O‘qituvchi',
-        subjectIds: [],
-        subjectNames: formData.subjectNames || [],
-        groupIds: [],
-        groupNames: formData.groupNames || [],
-        status: (formData.status as any) || 'Faol',
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
-      CollegeDataService.saveTeacher(created);
+    setIsSaving(true);
+    try {
+      const payload: Teacher & { password?: string } = editingTeacher
+        ? {
+            ...editingTeacher,
+            fullName: formData.fullName.trim(),
+            login: formData.login.trim().toLowerCase(),
+            phone: formData.phone?.trim() || '—',
+            email: formData.email?.trim() || `${formData.login.trim().toLowerCase()}@syt.uz`,
+            degree: formData.degree || 'O‘qituvchi',
+            subjectNames: formData.subjectNames || [],
+            groupNames: formData.groupNames || [],
+            status: (formData.status as Teacher['status']) || 'Faol',
+            ...(teacherPassword.trim() ? { password: teacherPassword.trim() } : {}),
+          }
+        : {
+            id: `t-${Date.now()}`,
+            fullName: formData.fullName.trim(),
+            login: formData.login.trim().toLowerCase(),
+            phone: formData.phone?.trim() || '—',
+            email: formData.email?.trim() || `${formData.login.trim().toLowerCase()}@syt.uz`,
+            degree: formData.degree || 'O‘qituvchi',
+            subjectIds: [],
+            subjectNames: formData.subjectNames || [],
+            groupIds: [],
+            groupNames: formData.groupNames || [],
+            status: (formData.status as Teacher['status']) || 'Faol',
+            createdAt: new Date().toISOString().slice(0, 10),
+            ...(teacherPassword.trim() ? { password: teacherPassword.trim() } : {}),
+          };
 
-      // Create account
-      CollegeDataService.saveUser({
-        id: `usr-${created.id}`,
-        login: created.login,
-        passwordHash: 'teacher123',
-        fullName: created.fullName,
-        role: 'teacher',
-        isActive: true,
-        linkedEntityId: created.id,
-        createdAt: new Date().toISOString().slice(0, 10),
-      });
-
-      onShowToast('O‘qituvchi hisobi yaratildi (parol: teacher123)', 'success');
+      const res = await CollegeDataService.saveTeacher(payload);
+      setTeachers(CollegeDataService.getTeachers());
+      setIsModalOpen(false);
+      onShowToast(
+        editingTeacher
+          ? 'O‘qituvchi ma’lumotlari saqlandi'
+          : 'Yangi o‘qituvchi va vaqtinchalik parol yaratildi',
+        'success'
+      );
+      if (res.generatedCredential) {
+        setCredentialsToPrint([res.generatedCredential]);
+      }
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
     }
-
-    setTeachers(CollegeDataService.getTeachers());
-    setIsModalOpen(false);
   };
 
-  const handleDelete = (t: Teacher) => {
-    if (window.confirm(`Haqiqatan ham "${t.fullName}" o‘qituvchini o‘chirmoqchimisiz?`)) {
-      CollegeDataService.deleteTeacher(t.id);
+  const handleResetPassword = async (t: Teacher) => {
+    try {
+      const users = CollegeDataService.getUsers();
+      const linkedUser = users.find(
+        (u) => u.linkedEntityId === t.id || u.login.toLowerCase() === t.login.toLowerCase()
+      );
+      const cred = await CollegeDataService.resetUserPassword(linkedUser?.id || `usr-${t.id}`);
+      setCredentialsToPrint([cred]);
+      onShowToast(`"${t.fullName}" uchun yangi parol yaratildi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Parolni yangilashda xatolik', 'error');
+    }
+  };
+
+  const confirmDeleteTeacher = async () => {
+    if (!teacherToDelete) return;
+    setIsSaving(true);
+    try {
+      await CollegeDataService.deleteTeacher(teacherToDelete.id);
       setTeachers(CollegeDataService.getTeachers());
       onShowToast('O‘qituvchi ro‘yxatdan o‘chirildi', 'info');
+      setTeacherToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'O‘chirishda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -187,7 +224,8 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                       {t.fullName}
                     </h4>
                     <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                      {t.degree || 'O‘qituvchi'} · <span className="font-mono text-blue-900">{t.login}</span>
+                      {t.degree || 'O‘qituvchi'} ·{' '}
+                      <span className="font-mono text-blue-900">{t.login}</span>
                     </div>
                   </div>
                 </div>
@@ -197,7 +235,6 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                 </span>
               </div>
 
-              {/* Subjects & Groups */}
               <div className="space-y-1.5 pt-1">
                 <div className="flex flex-wrap gap-1">
                   {t.subjectNames.map((s, i) => (
@@ -210,7 +247,10 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                   ))}
                 </div>
                 <div className="text-xs text-slate-600">
-                  Guruhlar: <span className="font-semibold text-slate-800">{t.groupNames.join(', ') || '12-guruh'}</span>
+                  Guruhlar:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {t.groupNames.join(', ') || 'Tayinlanmagan'}
+                  </span>
                 </div>
               </div>
 
@@ -220,8 +260,16 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    onClick={() => handleResetPassword(t)}
+                    className="p-1.5 rounded-lg text-slate-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                    title="Yangi parol berish"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setViewingTeacher(t)}
-                    className="p-1.5 rounded-lg text-slate-600 hover:text-blue-900 hover:bg-blue-50 transition-colors"
+                    className="p-1.5 rounded-lg text-slate-600 hover:text-blue-900 hover:bg-blue-50 transition-colors cursor-pointer"
                     title="Dars jadvalini ko‘rish"
                   >
                     <Calendar className="w-4 h-4" />
@@ -229,15 +277,15 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                   <button
                     type="button"
                     onClick={() => openEditModal(t)}
-                    className="p-1.5 rounded-lg text-slate-600 hover:text-blue-900 hover:bg-blue-50 transition-colors"
+                    className="p-1.5 rounded-lg text-slate-600 hover:text-blue-900 hover:bg-blue-50 transition-colors cursor-pointer"
                     title="Tahrirlash"
                   >
                     <Edit2 className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(t)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                    onClick={() => setTeacherToDelete(t)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                     title="O‘chirish"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -274,7 +322,9 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                     <div>{t.fullName}</div>
                     <div className="text-[10px] text-slate-400 font-normal">{t.email}</div>
                   </td>
-                  <td className="py-3 px-3 text-slate-700 font-semibold">{t.degree || 'O‘qituvchi'}</td>
+                  <td className="py-3 px-3 text-slate-700 font-semibold">
+                    {t.degree || 'O‘qituvchi'}
+                  </td>
                   <td className="py-3 px-4">
                     <div className="flex flex-wrap gap-1">
                       {t.subjectNames.map((s, i) => (
@@ -288,7 +338,7 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                     </div>
                   </td>
                   <td className="py-3 px-3 text-slate-700 font-medium">
-                    {t.groupNames.join(', ') || '12-guruh'}
+                    {t.groupNames.join(', ') || 'Tayinlanmagan'}
                   </td>
                   <td className="py-3 px-3 font-mono text-[11px] text-blue-900 font-semibold">
                     {t.login}
@@ -303,8 +353,16 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                     <div className="flex items-center justify-end gap-1.5">
                       <button
                         type="button"
+                        onClick={() => handleResetPassword(t)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                        title="Yangi vaqtinchalik parol yaratish"
+                      >
+                        <KeyRound className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setViewingTeacher(t)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors cursor-pointer"
                         title="Dars jadvalini ko‘rish"
                       >
                         <Calendar className="w-4 h-4" />
@@ -312,15 +370,15 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                       <button
                         type="button"
                         onClick={() => openEditModal(t)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors cursor-pointer"
                         title="Tahrirlash"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(t)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        onClick={() => setTeacherToDelete(t)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                         title="O‘chirish"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -346,7 +404,9 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
             <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between">
               <div>
                 <div className="text-sm font-bold text-blue-950">{viewingTeacher.fullName}</div>
-                <div className="text-xs text-blue-700">{viewingTeacher.degree} · Tel: {viewingTeacher.phone}</div>
+                <div className="text-xs text-blue-700">
+                  {viewingTeacher.degree} · Tel: {viewingTeacher.phone}
+                </div>
               </div>
               <div className="text-xs font-bold text-blue-900">
                 Fanlar: {viewingTeacher.subjectNames.join(', ')}
@@ -384,11 +444,11 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                         <td className="py-2.5 px-3 font-bold text-slate-900">{l.day}</td>
                         <td className="py-2.5 px-2 font-black">{l.pairRoman}</td>
                         <td className="py-2.5 px-2 font-medium text-slate-600">{l.time}</td>
-                        <td className="py-2.5 px-3 font-semibold text-blue-900">
-                          {l.subjectName}
-                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-blue-900">{l.subjectName}</td>
                         <td className="py-2.5 px-2 font-bold text-slate-700">{l.groupName}</td>
-                        <td className="py-2.5 px-2 text-slate-600">{l.room || 'o\'quv xonasi'}</td>
+                        <td className="py-2.5 px-2 text-slate-600">
+                          {l.room || "o'quv xonasi"}
+                        </td>
                       </tr>
                     ))}
                 </tbody>
@@ -483,6 +543,19 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
 
             <div>
               <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+                {editingTeacher ? 'Yangi parol (ixtiyoriy)' : 'Dastlabki parol (ixtiyoriy)'}
+              </label>
+              <input
+                type="text"
+                value={teacherPassword}
+                onChange={(e) => setTeacherPassword(e.target.value)}
+                placeholder="Bo‘sh qoldirilsa tasodifiy parol yaratiladi"
+                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
                 Dars beradigan fanlari
               </label>
               <input
@@ -491,7 +564,10 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    subjectNames: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                    subjectNames: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
                   })
                 }
                 placeholder="Chet tili, Rus tili"
@@ -503,20 +579,61 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 Bekor qilish
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white cursor-pointer disabled:opacity-60"
               >
-                Saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>
           </form>
         </Modal>
       )}
+
+      {teacherToDelete && (
+        <Modal
+          isOpen={!!teacherToDelete}
+          onClose={() => !isSaving && setTeacherToDelete(null)}
+          title="O‘qituvchini o‘chirish"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700 leading-relaxed">
+              Haqiqatan ham <b>{teacherToDelete.fullName}</b> o‘qituvchini tizimdan o‘chirmoqchimisiz?
+            </p>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setTeacherToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={confirmDeleteTeacher}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? 'O‘chirilmoqda...' : 'O‘chirish'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <CredentialPrintModal
+        isOpen={credentialsToPrint.length > 0}
+        onClose={() => setCredentialsToPrint([])}
+        credentials={credentialsToPrint}
+        collegeName={CollegeDataService.getSettings().collegeName}
+        logoUrl={CollegeDataService.getLogoUrl()}
+      />
     </div>
   );
 };

@@ -10,10 +10,12 @@ interface SubjectsManagerProps {
 
 export const SubjectsManager: React.FC<SubjectsManagerProps> = ({ onShowToast }) => {
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
-  const [teachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
+  const [teachers, setTeachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const [subjectToDelete, setSubjectToDelete] = useState<Subject | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState<Partial<Subject>>({
     name: '',
@@ -26,7 +28,10 @@ export const SubjectsManager: React.FC<SubjectsManagerProps> = ({ onShowToast })
   });
 
   React.useEffect(() => {
-    const handleUpdate = () => setSubjects(CollegeDataService.getSubjects());
+    const handleUpdate = () => {
+      setSubjects(CollegeDataService.getSubjects());
+      setTeachers(CollegeDataService.getTeachers());
+    };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
@@ -57,51 +62,66 @@ export const SubjectsManager: React.FC<SubjectsManagerProps> = ({ onShowToast })
     setIsModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name) {
       onShowToast('Fan nomi kiritilishi shart', 'error');
       return;
     }
 
-    if (editingSubject) {
-      const updated: Subject = {
-        ...editingSubject,
-        name: formData.name.trim(),
-        code: formData.code?.trim() || undefined,
-        teacherNames: formData.teacherNames || [],
-        weeklyHours: Number(formData.weeklyHours) || 2,
-        totalHours: Number(formData.totalHours) || 34,
-        status: (formData.status as any) || 'Faol',
-      };
-      CollegeDataService.saveSubject(updated);
-      onShowToast('Fan ma’lumotlari yangilandi', 'success');
-    } else {
-      const created: Subject = {
-        id: `subj-${Date.now()}`,
-        name: formData.name.trim(),
-        code: formData.code?.trim() || `FAN-${Math.floor(100 + Math.random() * 900)}`,
-        teacherIds: [],
-        teacherNames: formData.teacherNames || [],
-        groupIds: ['grp-12'],
-        weeklyHours: Number(formData.weeklyHours) || 2,
-        totalHours: Number(formData.totalHours) || 34,
-        gradingSystem: '5_ball',
-        status: 'Faol',
-      };
-      CollegeDataService.saveSubject(created);
-      onShowToast('Yangi fan qo‘shildi', 'success');
-    }
+    setIsSaving(true);
+    try {
+      if (editingSubject) {
+        const updated: Subject = {
+          ...editingSubject,
+          name: formData.name.trim(),
+          code: formData.code?.trim() || undefined,
+          teacherNames: formData.teacherNames || [],
+          weeklyHours: Number(formData.weeklyHours) || 2,
+          totalHours: Number(formData.totalHours) || 34,
+          status: (formData.status as any) || 'Faol',
+        };
+        await CollegeDataService.saveSubject(updated);
+        onShowToast('Fan ma’lumotlari serverda saqlandi', 'success');
+      } else {
+        const defaultGroupId = CollegeDataService.getGroups()[0]?.id;
+        const created: Subject = {
+          id: `subj-${Date.now()}`,
+          name: formData.name.trim(),
+          code: formData.code?.trim() || `FAN-${Math.floor(100 + Math.random() * 900)}`,
+          teacherIds: [],
+          teacherNames: formData.teacherNames || [],
+          groupIds: defaultGroupId ? [defaultGroupId] : [],
+          weeklyHours: Number(formData.weeklyHours) || 2,
+          totalHours: Number(formData.totalHours) || 34,
+          gradingSystem: '5_ball',
+          status: 'Faol',
+        };
+        await CollegeDataService.saveSubject(created);
+        onShowToast('Yangi fan serverga saqlandi', 'success');
+      }
 
-    setSubjects(CollegeDataService.getSubjects());
-    setIsModalOpen(false);
+      setSubjects(CollegeDataService.getSubjects());
+      setIsModalOpen(false);
+    } catch {
+      // Error toast handled by api listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = (s: Subject) => {
-    if (window.confirm(`"${s.name}" fanini o‘chirishni xohlaysizmi?`)) {
-      CollegeDataService.deleteSubject(s.id);
+  const handleConfirmDelete = async () => {
+    if (!subjectToDelete) return;
+    setIsSaving(true);
+    try {
+      await CollegeDataService.deleteSubject(subjectToDelete.id);
       setSubjects(CollegeDataService.getSubjects());
       onShowToast('Fan o‘chirildi', 'info');
+      setSubjectToDelete(null);
+    } catch {
+      // Error toast handled by api listener
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -178,8 +198,8 @@ export const SubjectsManager: React.FC<SubjectsManagerProps> = ({ onShowToast })
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => handleDelete(s)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        onClick={() => setSubjectToDelete(s)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -268,12 +288,44 @@ export const SubjectsManager: React.FC<SubjectsManagerProps> = ({ onShowToast })
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white disabled:opacity-60"
               >
-                Saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {subjectToDelete && (
+        <Modal
+          isOpen={!!subjectToDelete}
+          onClose={() => setSubjectToDelete(null)}
+          title="Fanni o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+              Haqiqatan ham <b>«{subjectToDelete.name}»</b> fanini tizimdan o‘chirmoqchimisiz?
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setSubjectToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? 'O‘chirilmoqda...' : 'Ha, o‘chirish'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

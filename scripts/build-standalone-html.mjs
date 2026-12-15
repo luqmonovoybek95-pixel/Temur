@@ -4,7 +4,7 @@ import path from 'node:path';
 const rootDir = process.cwd();
 const distDir = path.join(rootDir, 'dist');
 const distIndexPath = path.join(distDir, 'index.html');
-const logoSvgPath = path.join(rootDir, 'public', 'syt-logo.svg');
+const logoPngPath = path.join(rootDir, 'public', 'assets', 'aistudio', 'image_25f0d01c.png');
 const outputPath = path.join(rootDir, 'sirdaryo-yuridik-texnikumi.html');
 
 if (!fs.existsSync(distIndexPath)) {
@@ -14,11 +14,11 @@ if (!fs.existsSync(distIndexPath)) {
 
 let html = fs.readFileSync(distIndexPath, 'utf8');
 
-// 1. Convert SVG logo to inline Base64 Data URI
+// 1. Convert PNG logo to inline Base64 Data URI
 let logoDataUri = '';
-if (fs.existsSync(logoSvgPath)) {
-  const svgRaw = fs.readFileSync(logoSvgPath, 'utf8');
-  logoDataUri = `data:image/svg+xml;base64,${Buffer.from(svgRaw, 'utf8').toString('base64')}`;
+if (fs.existsSync(logoPngPath)) {
+  const pngRaw = fs.readFileSync(logoPngPath);
+  logoDataUri = `data:image/png;base64,${pngRaw.toString('base64')}`;
 }
 
 // 2. Inline all linked CSS stylesheets from dist/assets/
@@ -31,7 +31,7 @@ html = html.replace(
     if (!fs.existsSync(cssPath)) return match;
     let cssContent = fs.readFileSync(cssPath, 'utf8');
     if (logoDataUri) {
-      cssContent = cssContent.replaceAll('/syt-logo.svg', logoDataUri);
+      cssContent = cssContent.replaceAll('/assets/aistudio/image_25f0d01c.png', logoDataUri);
     }
     return `<style>\n${cssContent}\n</style>`;
   }
@@ -47,7 +47,7 @@ html = html.replace(
     if (!fs.existsSync(jsPath)) return match;
     let jsContent = fs.readFileSync(jsPath, 'utf8');
     if (logoDataUri) {
-      jsContent = jsContent.replaceAll('/syt-logo.svg', logoDataUri);
+      jsContent = jsContent.replaceAll('/assets/aistudio/image_25f0d01c.png', logoDataUri);
     }
     // Escape closing script tags inside JS string literals so HTML parser never terminates early
     jsContent = jsContent.replace(/<\/script/gi, '<\\/script');
@@ -55,9 +55,9 @@ html = html.replace(
   }
 );
 
-// 4. Replace remaining /syt-logo.svg references in HTML (favicon, apple-touch-icon)
+// 4. Replace remaining logo references in HTML (favicon, apple-touch-icon)
 if (logoDataUri) {
-  html = html.replaceAll('/syt-logo.svg', logoDataUri);
+  html = html.replaceAll('/assets/aistudio/image_25f0d01c.png', logoDataUri);
 }
 
 // 5. Remove modulepreload links if any remain

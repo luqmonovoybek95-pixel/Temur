@@ -1,0 +1,160 @@
+{
+  "entities": {
+    "Texnikum": {
+      "title": "Texnikum",
+      "description": "Legal technical college tenant record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "region": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 200000 },
+        "adminLogin": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "region", "isActive", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Server-managed user account with scrypt password hash",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "texnikumId": { "type": "string", "maxLength": 128 },
+        "login": { "type": "string", "maxLength": 80 },
+        "passwordHash": { "type": "string", "maxLength": 300 },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "teacher", "student"] },
+        "mustChangePassword": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "login", "passwordHash", "fullName", "role", "isActive", "createdAt"]
+    },
+    "AcademicRecord": {
+      "title": "AcademicRecord",
+      "description": "Tenant-scoped college entity document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "texnikumId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "texnikumId"]
+    },
+    "MaterialChunk": {
+      "title": "MaterialChunk",
+      "description": "Chunked file data segment under 700KB for materials up to 25MB",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "texnikumId": { "type": "string", "maxLength": 128 },
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 750000 }
+      },
+      "required": ["id", "materialId", "texnikumId", "index", "data"]
+    },
+    "SystemDocument": {
+      "title": "SystemDocument",
+      "description": "Server-only session, lockout, and health state document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id"]
+    }
+  },
+  "firestore": {
+    "/texnikums/{texnikumId}": {
+      "schema": { "$ref": "#/entities/Texnikum" },
+      "description": "Legal technical colleges (multi-tenant organizations)"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts with server-only scrypt password hashes"
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Student records scoped by texnikumId"
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Teacher records scoped by texnikumId"
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Student groups scoped by texnikumId"
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Subjects scoped by texnikumId"
+    },
+    "/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Timetable lessons scoped by texnikumId"
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Student grades scoped by texnikumId"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Attendance records scoped by texnikumId"
+    },
+    "/homework/{homeworkId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Homework assignments scoped by texnikumId"
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Journal lesson topics scoped by texnikumId"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Announcements (global or per-texnikum)"
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Study material metadata scoped by texnikumId"
+    },
+    "/materialChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MaterialChunk" },
+      "description": "Chunked material file payloads up to 25MB"
+    },
+    "/importantDates/{dateId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Academic calendar important dates scoped by texnikumId"
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Tests with answer keys scoped by texnikumId"
+    },
+    "/testResults/{resultId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Server-graded test results scoped by texnikumId"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "College settings scoped by texnikumId"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AcademicRecord" },
+      "description": "Audit logs scoped by texnikumId"
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SystemDocument" },
+      "description": "Server-side HTTP-only session records"
+    },
+    "/loginAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/SystemDocument" },
+      "description": "Failed login attempt counters and lockout state"
+    },
+    "/systemMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/SystemDocument" },
+      "description": "System initialization flag and health check probe"
+    }
+  }
+}

@@ -31,8 +31,9 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
   onOpenGroupDetail,
 }) => {
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
-  const [students] = useState<Student[]>(() => CollegeDataService.getStudents());
-  const [teachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
+  const [students, setStudents] = useState<Student[]>(() => CollegeDataService.getStudents());
+  const [teachers, setTeachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
+  const [isSaving, setIsSaving] = useState(false);
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -71,6 +72,8 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
   useEffect(() => {
     const handleUpdate = () => {
       setGroups(CollegeDataService.getGroups());
+      setStudents(CollegeDataService.getStudents());
+      setTeachers(CollegeDataService.getTeachers());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
@@ -90,7 +93,7 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
   };
 
   // 1 & 2 & 3: Save newly created group
-  const handleCreateGroup = (e: React.FormEvent) => {
+  const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = quickName.trim();
 
@@ -138,20 +141,20 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
       studentCount: 0,
     };
 
-    // Save to storage
-    CollegeDataService.saveGroup(newGroup);
-
-    // Refresh local state immediately
-    const updated = CollegeDataService.getGroups();
-    setGroups(updated);
-
-    // Clear form
-    setQuickName('');
-    setQuickCuratorId('');
-    setQuickCuratorPhone('');
-    setQuickCuratorRoom('');
-
-    onShowToast(`"${newGroup.name}" guruhi muvaffaqiyatli saqlandi va ro‘yxatga qo‘shildi!`, 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveGroup(newGroup);
+      setGroups(CollegeDataService.getGroups());
+      setQuickName('');
+      setQuickCuratorId('');
+      setQuickCuratorPhone('');
+      setQuickCuratorRoom('');
+      onShowToast(`"${newGroup.name}" guruhi serverda muvaffaqiyatli saqlandi!`, 'success');
+    } catch {
+      // Toast handled by storage/api listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Open Edit Modal
@@ -192,7 +195,7 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
   };
 
   // Save edited group
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGroup) return;
 
@@ -226,10 +229,17 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
       curatorRoom: editFormData.curatorRoom?.trim() || undefined,
     };
 
-    CollegeDataService.saveGroup(updated);
-    setGroups(CollegeDataService.getGroups());
-    setIsEditModalOpen(false);
-    onShowToast(`"${updated.name}" guruhi ma’lumotlari muvaffaqiyatli yangilandi`, 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveGroup(updated);
+      setGroups(CollegeDataService.getGroups());
+      setIsEditModalOpen(false);
+      onShowToast(`"${updated.name}" guruhi ma’lumotlari muvaffaqiyatli saqlandi`, 'success');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // 5. Guruhni o‘chirishni so‘rash (In-app modal orqali)
@@ -237,13 +247,20 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
     setGroupToDelete(g);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!groupToDelete) return;
     const name = groupToDelete.name;
-    CollegeDataService.deleteGroup(groupToDelete.id);
-    setGroups(CollegeDataService.getGroups());
-    onShowToast(`"${name}" guruhi tizimdan butunlay o‘chirildi`, 'info');
-    setGroupToDelete(null);
+    setIsSaving(true);
+    try {
+      await CollegeDataService.deleteGroup(groupToDelete.id);
+      setGroups(CollegeDataService.getGroups());
+      onShowToast(`"${name}" guruhi tizimdan o‘chirildi`, 'info');
+      setGroupToDelete(null);
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Filtered list
@@ -452,10 +469,11 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
               </span>
               <button
                 type="submit"
-                className="w-full sm:w-auto py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-black text-xs sm:text-sm rounded-xl shadow-md shadow-blue-900/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                disabled={isSaving}
+                className="w-full sm:w-auto py-2.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-black text-xs sm:text-sm rounded-xl shadow-md shadow-blue-900/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Saqlash</span>
+                <span>{isSaving ? 'Saqlanmoqda...' : 'Saqlash'}</span>
               </button>
             </div>
           </form>
@@ -797,10 +815,11 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl text-xs font-black bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                disabled={isSaving}
+                className="px-5 py-2.5 rounded-xl text-xs font-black bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>O‘zgarishlarni saqlash</span>
+                <span>{isSaving ? 'Saqlanmoqda...' : 'O‘zgarishlarni saqlash'}</span>
               </button>
             </div>
           </form>
@@ -843,11 +862,12 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
               </button>
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={handleConfirmDelete}
-                className="px-5 py-2 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                className="px-5 py-2 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Ha, guruhni o‘chirish</span>
+                <span>{isSaving ? 'O‘chirilmoqda...' : 'Ha, guruhni o‘chirish'}</span>
               </button>
             </div>
           </div>

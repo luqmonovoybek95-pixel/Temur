@@ -62,7 +62,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
   const [students, setStudents] = useState<Student[]>(() =>
     CollegeDataService.getStudents().filter((s) => s.groupId === group.id)
   );
-  const [timetable] = useState<TimetableLesson[]>(() =>
+  const [timetable, setTimetable] = useState<TimetableLesson[]>(() =>
     CollegeDataService.getTimetable().filter((l) => l.groupId === group.id)
   );
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() =>
@@ -76,7 +76,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
   const [materials, setMaterials] = useState<GroupMaterial[]>(() =>
     CollegeDataService.getMaterials().filter((m) => m.groupId === group.id)
   );
-  const [homeworks] = useState<HomeworkItem[]>(() =>
+  const [homeworks, setHomeworks] = useState<HomeworkItem[]>(() =>
     CollegeDataService.getHomeworks().filter((h) => h.groupId === group.id)
   );
   const [importantDates, setImportantDates] = useState<ImportantDateItem[]>(() =>
@@ -84,6 +84,30 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       (d) => !d.groupId || d.groupId === group.id
     )
   );
+  const [isSaving, setIsSaving] = useState(false);
+
+  React.useEffect(() => {
+    const refresh = () => {
+      setStudents(CollegeDataService.getStudents().filter((s) => s.groupId === group.id));
+      setTimetable(CollegeDataService.getTimetable().filter((l) => l.groupId === group.id));
+      setAttendance(CollegeDataService.getAttendance().filter((a) => a.groupId === group.id));
+      setAnnouncements(
+        CollegeDataService.getAnnouncements().filter(
+          (a) => !a.targetGroupId || a.targetGroupId === group.id
+        )
+      );
+      setMaterials(CollegeDataService.getMaterials().filter((m) => m.groupId === group.id));
+      setHomeworks(CollegeDataService.getHomeworks().filter((h) => h.groupId === group.id));
+      setImportantDates(
+        CollegeDataService.getImportantDates().filter(
+          (d) => !d.groupId || d.groupId === group.id
+        )
+      );
+    };
+    refresh();
+    window.addEventListener('syt-storage-update', refresh);
+    return () => window.removeEventListener('syt-storage-update', refresh);
+  }, [group.id]);
 
   // Modal states
   const [isAnnModalOpen, setIsAnnModalOpen] = useState(false);
@@ -123,7 +147,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
   const excusedRecords = attendance.filter((a) => a.status === 'Sababli').length;
   const absentRecords = attendance.filter((a) => a.status === 'Kelmadi').length;
   const groupAttRate =
-    totalAttRecords > 0 ? Math.round((presentRecords / totalAttRecords) * 100) : 96;
+    totalAttRecords > 0 ? Math.round((presentRecords / totalAttRecords) * 100) : 0;
 
   // Anomaly Detection: Students with multiple unexcused absences
   const studentAbsenceMap = useMemo(() => {
@@ -142,7 +166,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
   }, [studentAbsenceMap]);
 
   // Handlers for Curator / Admin Actions
-  const handleCreateAnnouncement = (e: React.FormEvent) => {
+  const handleCreateAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAnnTitle.trim() || !newAnnContent.trim()) {
       onShowToast('Sarlavha va matn kiritilishi shart', 'error');
@@ -160,19 +184,26 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       priority: newAnnPriority,
     };
 
-    CollegeDataService.saveAnnouncement(created);
-    setAnnouncements(
-      CollegeDataService.getAnnouncements().filter(
-        (a) => !a.targetGroupId || a.targetGroupId === group.id
-      )
-    );
-    setIsAnnModalOpen(false);
-    setNewAnnTitle('');
-    setNewAnnContent('');
-    onShowToast(`"${group.name}" uchun yangi e’lon joylandi`, 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveAnnouncement(created);
+      setAnnouncements(
+        CollegeDataService.getAnnouncements().filter(
+          (a) => !a.targetGroupId || a.targetGroupId === group.id
+        )
+      );
+      setIsAnnModalOpen(false);
+      setNewAnnTitle('');
+      setNewAnnContent('');
+      onShowToast(`"${group.name}" uchun yangi e’lon saqlandi`, 'success');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleCreateMaterial = (e: React.FormEvent) => {
+  const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMatTitle.trim()) {
       onShowToast('Material nomi kiritilishi shart', 'error');
@@ -182,6 +213,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
     const created: GroupMaterial = {
       id: `mat-${Date.now()}`,
       groupId: group.id,
+      groupName: group.name,
       title: newMatTitle.trim(),
       subjectName: newMatSubject.trim() || 'Umumiy darslik',
       fileType: newMatType,
@@ -190,16 +222,54 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       description: newMatDesc.trim(),
     };
 
-    CollegeDataService.saveMaterial(created);
-    setMaterials(CollegeDataService.getMaterials().filter((m) => m.groupId === group.id));
-    setIsMatModalOpen(false);
-    setNewMatTitle('');
-    setNewMatSubject('');
-    setNewMatDesc('');
-    onShowToast('Yangi o‘quv materiali qo‘shildi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveMaterial(created);
+      setMaterials(CollegeDataService.getMaterials().filter((m) => m.groupId === group.id));
+      setIsMatModalOpen(false);
+      setNewMatTitle('');
+      setNewMatSubject('');
+      setNewMatDesc('');
+      onShowToast('Yangi o‘quv materiali serverga saqlandi', 'success');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleCreateDate = (e: React.FormEvent) => {
+  const handleDownloadMaterial = async (mat: GroupMaterial) => {
+    try {
+      if (mat.fileUrl) {
+        const a = document.createElement('a');
+        a.href = mat.fileUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.download = mat.fileName || mat.title;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+      onShowToast('Fayl yuklab olinmoqda...', 'info');
+      const fileData = mat.fileData || (await CollegeDataService.fetchMaterialFile(mat.id));
+      if (!fileData) {
+        onShowToast('Ushbu yozuvga biriktirilgan fayl topilmadi', 'error');
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = fileData;
+      a.download = mat.fileName || `${mat.title}.${mat.fileType}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      onShowToast('Fayl muvaffaqiyatli yuklab olindi', 'success');
+    } catch {
+      onShowToast('Materialni yuklab olishda xatolik yuz berdi', 'error');
+    }
+  };
+
+  const handleCreateDate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDateTitle.trim()) {
       onShowToast('Sana nomi kiritilishi shart', 'error');
@@ -215,16 +285,23 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       description: newDateDesc.trim(),
     };
 
-    CollegeDataService.saveImportantDate(created);
-    setImportantDates(
-      CollegeDataService.getImportantDates().filter(
-        (d) => !d.groupId || d.groupId === group.id
-      )
-    );
-    setIsDateModalOpen(false);
-    setNewDateTitle('');
-    setNewDateDesc('');
-    onShowToast('Muhim sana kalendarga kiritildi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveImportantDate(created);
+      setImportantDates(
+        CollegeDataService.getImportantDates().filter(
+          (d) => !d.groupId || d.groupId === group.id
+        )
+      );
+      setIsDateModalOpen(false);
+      setNewDateTitle('');
+      setNewDateDesc('');
+      onShowToast('Muhim sana serverga saqlandi', 'success');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -788,7 +865,8 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
                     <span className="text-[10px] text-slate-400">Ustoz: {mat.author}</span>
                     <button
-                      onClick={() => onShowToast(`"${mat.title}" yuklab olish uchun tayyorlanmoqda`, 'info')}
+                      type="button"
+                      onClick={() => handleDownloadMaterial(mat)}
                       className="py-1 px-2.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-blue-900 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -961,9 +1039,10 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold disabled:opacity-60"
               >
-                E’lonni joylash
+                {isSaving ? 'Saqlanmoqda...' : 'E’lonni joylash'}
               </button>
             </div>
           </form>
@@ -1036,9 +1115,10 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold disabled:opacity-60"
               >
-                Saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>
           </form>
@@ -1113,9 +1193,10 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-bold disabled:opacity-60"
               >
-                Kalendarga qo‘shish
+                {isSaving ? 'Saqlanmoqda...' : 'Kalendarga qo‘shish'}
               </button>
             </div>
           </form>

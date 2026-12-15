@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { UserAccount, UserRole, ShowToastFn } from '../../types';
+import { UserAccount, UserRole, GeneratedCredential, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
 import { Modal } from '../common/Modal';
-import { UserCog, Plus, Search, Shield, KeyRound, Trash2, CheckCircle2, XCircle } from 'lucide-react';
+import { CredentialPrintModal } from '../common/CredentialPrintModal';
+import { Plus, Search, KeyRound, Trash2 } from 'lucide-react';
 
 interface UsersViewProps {
   onShowToast: ShowToastFn;
@@ -15,11 +16,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
+  const [credentialsToPrint, setCredentialsToPrint] = useState<GeneratedCredential[]>([]);
 
-  const [formData, setFormData] = useState<Partial<UserAccount>>({
+  const [formData, setFormData] = useState<Partial<UserAccount> & { password?: string }>({
     fullName: '',
     login: '',
-    passwordHash: 'syt12345',
+    password: '',
     role: 'teacher',
     phone: '',
     isActive: true,
@@ -37,68 +41,98 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
     return u.fullName.toLowerCase().includes(q) || u.login.toLowerCase().includes(q);
   });
 
-  const handleCreateUser = (e: React.FormEvent) => {
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.fullName || !formData.login) {
+    if (!formData.fullName?.trim() || !formData.login?.trim()) {
       onShowToast('F.I.Sh va login kiritilishi shart', 'error');
       return;
     }
 
-    const trimmedLogin = formData.login.trim().toLowerCase();
-    if (users.some((u) => u.login.toLowerCase() === trimmedLogin)) {
-      onShowToast('Ushbu login tizimda allaqachon mavjud', 'error');
-      return;
+    setIsSaving(true);
+    try {
+      const res = await CollegeDataService.saveUser({
+        id: `usr-${Date.now()}`,
+        login: formData.login.trim().toLowerCase(),
+        password: formData.password?.trim() || undefined,
+        fullName: formData.fullName.trim(),
+        role: (formData.role as UserRole) || 'teacher',
+        phone: formData.phone?.trim() || '—',
+        isActive: formData.isActive ?? true,
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+
+      setUsers(CollegeDataService.getUsers());
+      setIsModalOpen(false);
+      onShowToast(`Yangi foydalanuvchi yaratildi. Login: ${res.data.login}`, 'success');
+      if (res.generatedCredential) {
+        setCredentialsToPrint([res.generatedCredential]);
+      }
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
     }
-
-    const newUser: UserAccount = {
-      id: `usr-${Date.now()}`,
-      login: trimmedLogin,
-      passwordHash: formData.passwordHash || 'syt12345',
-      fullName: formData.fullName.trim(),
-      role: (formData.role as UserRole) || 'teacher',
-      phone: formData.phone?.trim() || '—',
-      isActive: formData.isActive ?? true,
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-
-    CollegeDataService.saveUser(newUser);
-    setUsers(CollegeDataService.getUsers());
-    setIsModalOpen(false);
-    onShowToast(`Yangi foydalanuvchi yaratildi. Login: ${newUser.login}`, 'success');
   };
 
-  const handleToggleStatus = (user: UserAccount) => {
+  const handleToggleStatus = async (user: UserAccount) => {
     if (user.login === 'admin') {
       onShowToast('Asosiy administrator hisobini faolsizlantirib bo‘lmaydi', 'error');
       return;
     }
-    const updated = { ...user, isActive: !user.isActive };
-    CollegeDataService.saveUser(updated);
-    setUsers(CollegeDataService.getUsers());
-    onShowToast(`Hisob holati: ${updated.isActive ? 'Faol' : 'Faolsizlantirildi'}`, 'info');
+    try {
+      const updated = { ...user, isActive: !user.isActive };
+      await CollegeDataService.saveUser(updated);
+      setUsers(CollegeDataService.getUsers());
+      onShowToast(`Hisob holati: ${updated.isActive ? 'Faol' : 'Faolsizlantirildi'}`, 'info');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Holatni o‘zgartirishda xatolik', 'error');
+    }
   };
 
-  const handleResetPassword = (e: React.FormEvent) => {
+  const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedUser || !newPassword.trim()) return;
-
-    const updated = { ...selectedUser, passwordHash: newPassword.trim() };
-    CollegeDataService.saveUser(updated);
-    setUsers(CollegeDataService.getUsers());
-    setIsPasswordModalOpen(false);
-    setNewPassword('');
-    onShowToast(`"${selectedUser.fullName}" paroli yangilandi`, 'success');
+    if (!selectedUser) return;
+    if (newPassword.trim() && newPassword.trim().length < 6) {
+      onShowToast('Yangi parol kamida 6 ta belgidan iborat bo‘lishi kerak', 'error');
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const cred = await CollegeDataService.resetUserPassword(
+        selectedUser.id,
+        newPassword.trim() || undefined
+      );
+      setIsPasswordModalOpen(false);
+      setNewPassword('');
+      setCredentialsToPrint([cred]);
+      onShowToast(`"${selectedUser.fullName}" paroli yangilandi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Parolni yangilashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDeleteUser = (u: UserAccount) => {
+  const handleRequestDeleteUser = (u: UserAccount) => {
     if (u.login === 'admin') {
       onShowToast('Asosiy administrator hisobini o‘chirib bo‘lmaydi', 'error');
       return;
     }
-    if (window.confirm(`"${u.fullName}" foydalanuvchi hisobini o‘chirishni xohlaysizmi?`)) {
-      CollegeDataService.deleteUser(u.id);
+    setUserToDelete(u);
+  };
+
+  const confirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    setIsSaving(true);
+    try {
+      await CollegeDataService.deleteUser(userToDelete.id);
       setUsers(CollegeDataService.getUsers());
       onShowToast('Hisob o‘chirildi', 'info');
+      setUserToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'O‘chirishda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -121,7 +155,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
             setFormData({
               fullName: '',
               login: '',
-              passwordHash: 'syt12345',
+              password: '',
               role: 'teacher',
               phone: '+998 ',
               isActive: true,
@@ -202,7 +236,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
                           setNewPassword('');
                           setIsPasswordModalOpen(true);
                         }}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-900 hover:bg-blue-50 transition-colors cursor-pointer"
                         title="Parolni yangilash"
                       >
                         <KeyRound className="w-4 h-4" />
@@ -210,8 +244,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
                       {u.login !== 'admin' && (
                         <button
                           type="button"
-                          onClick={() => handleDeleteUser(u)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          onClick={() => handleRequestDeleteUser(u)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                           title="Hisobni o‘chirish"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -282,14 +316,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Dastlabki parol
+                  Dastlabki parol (ixtiyoriy)
                 </label>
                 <input
                   type="text"
-                  required
-                  value={formData.passwordHash}
-                  onChange={(e) => setFormData({ ...formData, passwordHash: e.target.value })}
-                  placeholder="Kamida 6 belgi"
+                  value={formData.password || ''}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  placeholder="Avtomatik yaratiladi"
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900 font-mono"
                 />
               </div>
@@ -312,15 +345,16 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 Bekor qilish
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white cursor-pointer disabled:opacity-60"
               >
-                Hisobni saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Hisobni saqlash'}
               </button>
             </div>
           </form>
@@ -336,18 +370,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
         >
           <form onSubmit={handleResetPassword} className="space-y-4 text-xs">
             <p className="text-slate-600">
-              Foydalanuvchi logini: <b className="text-slate-900 font-mono">{selectedUser.login}</b>
+              Foydalanuvchi logini:{' '}
+              <b className="text-slate-900 font-mono">{selectedUser.login}</b>
             </p>
             <div>
               <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Yangi parol
+                Yangi parol (bo‘sh qoldirilsa tasodifiy yaratiladi)
               </label>
               <input
                 type="text"
-                required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Yangi parolni kiriting..."
+                placeholder="Kamida 6 ta belgi yoki bo‘sh qoldiring..."
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900 font-mono"
               />
             </div>
@@ -355,20 +389,61 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
               <button
                 type="button"
                 onClick={() => setIsPasswordModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 Bekor qilish
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white cursor-pointer disabled:opacity-60"
               >
-                Parolni o‘zgartirish
+                {isSaving ? 'Yangilanmoqda...' : 'Parolni o‘zgartirish'}
               </button>
             </div>
           </form>
         </Modal>
       )}
+
+      {userToDelete && (
+        <Modal
+          isOpen={!!userToDelete}
+          onClose={() => !isSaving && setUserToDelete(null)}
+          title="Foydalanuvchini o‘chirish"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700 leading-relaxed">
+              Haqiqatan ham <b>{userToDelete.fullName}</b> (<span className="font-mono">{userToDelete.login}</span>) hisobini o‘chirishni xohlaysizmi?
+            </p>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setUserToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={confirmDeleteUser}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? 'O‘chirilmoqda...' : 'O‘chirish'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <CredentialPrintModal
+        isOpen={credentialsToPrint.length > 0}
+        onClose={() => setCredentialsToPrint([])}
+        credentials={credentialsToPrint}
+        collegeName={CollegeDataService.getSettings().collegeName}
+        logoUrl={CollegeDataService.getLogoUrl()}
+      />
     </div>
   );
 };

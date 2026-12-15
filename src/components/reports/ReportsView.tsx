@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
 import { CollegeDataService } from '../../services/storage';
 import { Group, Student, Subject, GradeRecord, AttendanceRecord } from '../../types';
-import { BarChart3, Download, Printer, PieChart, TrendingUp, Award, CheckSquare } from 'lucide-react';
+import { BarChart3, Download, Printer, TrendingUp, Award, FileSpreadsheet } from 'lucide-react';
 
 interface ReportsViewProps {
   onShowToast: (msg: string, type?: 'success' | 'error') => void;
@@ -12,7 +13,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
   const [grades, setGrades] = useState<GradeRecord[]>(() => CollegeDataService.getGrades());
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => CollegeDataService.getAttendance());
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() =>
+    CollegeDataService.getAttendance()
+  );
 
   React.useEffect(() => {
     const handleUpdate = () => {
@@ -26,26 +29,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
 
-  // Group achievements
   const groupStats = groups.map((g) => {
     const gStudents = students.filter((s) => s.groupId === g.id);
     const count = gStudents.length;
     const avgGPA =
       count > 0
-        ? (
-            gStudents.reduce((sum, s) => sum + s.averageGrade, 0) / count
-          ).toFixed(1)
+        ? (gStudents.reduce((sum, s) => sum + s.averageGrade, 0) / count).toFixed(1)
         : '0.0';
     const avgAtt =
       count > 0
-        ? Math.round(
-            gStudents.reduce((sum, s) => sum + s.attendancePercent, 0) / count
-          )
+        ? Math.round(gStudents.reduce((sum, s) => sum + s.attendancePercent, 0) / count)
         : 100;
     return { ...g, count, avgGPA, avgAtt };
   });
 
-  // Subject achievements
   const subjectStats = subjects.map((subj) => {
     const sGrades = grades.filter((g) => g.subjectId === subj.id);
     const count = sGrades.length;
@@ -56,6 +53,69 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
     const excellent = sGrades.filter((g) => g.gradeValue === 5).length;
     return { ...subj, count, avgGrade, excellent };
   });
+
+  const handleExportExcel = () => {
+    try {
+      const wb = XLSX.utils.book_new();
+
+      const groupSheetData = groupStats.map((g, idx) => ({
+        'T/r': idx + 1,
+        Guruh: g.name,
+        Mutaxassislik: g.specialty,
+        Kurator: g.curatorName,
+        'Talabalar soni': g.count,
+        "O'rtacha baho (GPA)": Number(g.avgGPA),
+        "O'rtacha davomat (%)": g.avgAtt,
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(groupSheetData), 'Guruhlar');
+
+      const gradeSheetData = grades.map((gr, idx) => ({
+        'T/r': idx + 1,
+        Sana: gr.date,
+        Guruh: gr.groupName,
+        "O'quvchi": gr.studentName,
+        Fan: gr.subjectName,
+        "O'qituvchi": gr.teacherName,
+        Baho: gr.gradeValue,
+        Turi: gr.type,
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(gradeSheetData), 'Baholar');
+
+      const attSheetData = attendance.map((a, idx) => ({
+        'T/r': idx + 1,
+        Sana: a.date,
+        Juftlik: a.pairNumber,
+        Guruh: a.groupName,
+        "O'quvchi": a.studentName,
+        Fan: a.subjectName,
+        Holat: a.status,
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(attSheetData), 'Davomat');
+
+      const studentSheetData = students.map((s, idx) => ({
+        'T/r': idx + 1,
+        'F.I.Sh': s.fullName,
+        Guruh: s.groupName,
+        Login: s.login,
+        Telefon: s.phone,
+        "O'rtacha baho": s.averageGrade,
+        'Davomat (%)': s.attendancePercent,
+        Holat: s.status,
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(studentSheetData), "O'quvchilar");
+
+      const collegeSlug = (CollegeDataService.getSettings().collegeName || 'SIRDARYO_YT')
+        .replace(/[^a-zA-Z0-9]+/g, '_')
+        .slice(0, 24);
+      XLSX.writeFile(wb, `${collegeSlug}_HISOBOT_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      onShowToast('Davomat va baholar hisoboti Excel (.xlsx) formatida yuklab olindi', 'success');
+    } catch (err) {
+      onShowToast(
+        err instanceof Error ? err.message : 'Excel eksportida xatolik yuz berdi',
+        'error'
+      );
+    }
+  };
 
   const handleExportFullReport = () => {
     const rows = [
@@ -70,13 +130,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
       rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
     const link = document.createElement('a');
     link.href = encodeURI(csvContent);
-    link.download = `SIRDARYO_YT_HISOBOTI_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `TEXNIKUM_HISOBOTI_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     onShowToast('Umumiy hisobot CSV formatida yuklab olindi', 'success');
   };
 
   return (
     <div className="space-y-6">
+      {/* Print-only Official Header with Dynamic Logo */}
+      <div className="hidden print:flex items-center justify-center gap-3 pb-4 border-b-2 border-slate-900 mb-4">
+        <img
+          src={CollegeDataService.getLogoUrl()}
+          alt={CollegeDataService.getSettings().collegeName}
+          className="w-12 h-12 rounded-full object-contain border border-slate-300 bg-white"
+        />
+        <div className="text-center">
+          <div className="text-sm font-black uppercase tracking-wide text-slate-950">
+            {CollegeDataService.getSettings().collegeName || 'Sirdaryo Yuridik Texnikumi'}
+          </div>
+          <div className="text-xs font-bold text-slate-700">
+            O‘quv jarayoni, davomat va o‘zlashtirish bo‘yicha rasmiy hisobot
+          </div>
+        </div>
+      </div>
+
       {/* Top Banner */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 no-print">
         <div>
@@ -89,7 +166,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleExportExcel}
+            className="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Excel (.xlsx)</span>
+          </button>
           <button
             onClick={handleExportFullReport}
             className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -133,15 +217,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
                 <tr key={g.id} className="hover:bg-slate-50">
                   <td className="py-3 px-4 font-bold text-slate-900">{g.name}</td>
                   <td className="py-3 px-3 text-slate-600 font-medium">{g.specialty}</td>
-                  <td className="py-3 px-3 text-center font-bold text-slate-700">{g.count} nafar</td>
+                  <td className="py-3 px-3 text-center font-bold text-slate-700">
+                    {g.count} nafar
+                  </td>
                   <td className="py-3 px-3 text-center font-black text-slate-900">
                     <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800">
                       {g.avgGPA} / 5.0
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-center font-bold text-blue-900">
-                    {g.avgAtt}%
-                  </td>
+                  <td className="py-3 px-3 text-center font-bold text-blue-900">{g.avgAtt}%</td>
                   <td className="py-3 px-4 text-center">
                     <div className="w-full bg-slate-100 rounded-full h-2 max-w-[120px] mx-auto overflow-hidden">
                       <div
@@ -182,15 +266,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
               {subjectStats.map((s) => (
                 <tr key={s.id} className="hover:bg-slate-50">
                   <td className="py-3 px-4 font-bold text-slate-900">{s.name}</td>
-                  <td className="py-3 px-3 font-mono text-[11px] text-slate-500">{s.code || '—'}</td>
-                  <td className="py-3 px-3 text-center font-medium text-slate-600">{s.weeklyHours} soat</td>
+                  <td className="py-3 px-3 font-mono text-[11px] text-slate-500">
+                    {s.code || '—'}
+                  </td>
+                  <td className="py-3 px-3 text-center font-medium text-slate-600">
+                    {s.weeklyHours} soat
+                  </td>
                   <td className="py-3 px-3 text-center font-bold text-slate-800">{s.count} ta</td>
                   <td className="py-3 px-3 text-center font-bold text-slate-900">
                     <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-900">
                       {s.avgGrade}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-center font-bold text-emerald-700">{s.excellent} ta</td>
+                  <td className="py-3 px-3 text-center font-bold text-emerald-700">
+                    {s.excellent} ta
+                  </td>
                 </tr>
               ))}
             </tbody>

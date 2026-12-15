@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { TimetableLesson, Weekday, Teacher, Subject, Group, ShowToastFn } from '../../types';
 import { Modal } from '../common/Modal';
-import { CollegeDataService } from '../../services/storage';
 import {
   AlertCircle,
   Trash2,
   Save,
   ArrowLeft,
-  CheckCircle2,
   Loader2,
   Calendar,
   Clock,
@@ -20,8 +18,8 @@ import {
 interface TimetableEditorModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (lesson: TimetableLesson) => void;
-  onDelete?: (lessonId: string) => void;
+  onSave: (lesson: TimetableLesson) => Promise<void> | void;
+  onDelete?: (lessonId: string) => Promise<void> | void;
   initialLesson: TimetableLesson | null;
   groups: Group[];
   teachers: Teacher[];
@@ -69,6 +67,7 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [conflictWarning, setConflictWarning] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,6 +107,7 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
         setInitialSnapshot(JSON.stringify(defaultData));
       }
       setShowDiscardConfirm(false);
+      setShowDeleteConfirm(false);
       setIsSaving(false);
     }
   }, [initialLesson, isOpen, groups, subjects, teachers]);
@@ -256,7 +256,6 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
     setIsSaving(true);
 
     try {
-      // 3: Darsni ma'lumotlar bazasiga saqlash
       const lessonToSave: TimetableLesson = {
         ...formData,
         subjectName: trimmedSubject,
@@ -264,38 +263,13 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
         room: trimmedRoom,
       };
 
-      CollegeDataService.saveLesson(lessonToSave);
-
-      // Async sync to server
-      try {
-        const user = CollegeDataService.getCurrentUser();
-        fetch('/api/timetable', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': user?.role || 'admin',
-            'x-user-name': user?.fullName || 'Admin',
-          },
-          body: JSON.stringify(lessonToSave),
-        }).catch(() => {});
-      } catch (err) {}
-
-      // Short delay for visual confirmation and double submit prevention
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-      // 5: Muvaffaqiyatli saqlanganda xabar
-      onShowToast(
-        initialLesson
-          ? `"${lessonToSave.subjectName}" darsi muvaffaqiyatli yangilandi!`
-          : `"${lessonToSave.subjectName}" darsi jadvalga muvaffaqiyatli qo‘shildi!`,
-        'success'
-      );
-
-      // 6: Yangi dars jadvalda darhol ko‘rinsin
-      onSave(lessonToSave);
+      await onSave(lessonToSave);
       onClose();
     } catch (err) {
-      onShowToast('Darsni saqlashda xatolik yuz berdi. Qayta urinib ko‘ring.', 'error');
+      onShowToast(
+        err instanceof Error ? err.message : 'Darsni saqlashda xatolik yuz berdi. Qayta urinib ko‘ring.',
+        'error'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -612,19 +586,42 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
           {/* REQUIREMENT 29: FORMA OXIRIDA ANIQ “SAQLASH” VA “ORQAGA” TUGMALARI */}
           <div className="pt-5 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 sticky bottom-0 bg-white py-3.5 px-2 -mx-2 z-20 shadow-xs sm:shadow-none">
             {initialLesson && onDelete ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Haqiqatan ham bu darsni jadvaldan o‘chirmoqchimisiz?')) {
-                    onDelete(initialLesson.id);
-                    onClose();
-                  }
-                }}
-                className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Darsni o‘chirish</span>
-              </button>
+              showDeleteConfirm ? (
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={async () => {
+                      setIsSaving(true);
+                      try {
+                        await onDelete(initialLesson.id);
+                        onClose();
+                      } finally {
+                        setIsSaving(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    Ha, o‘chirish
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteConfirm(false)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                  >
+                    Bekor
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(true)}
+                  className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Darsni o‘chirish</span>
+                </button>
+              )
             ) : (
               <span className="text-[11px] text-slate-500 hidden sm:inline">
                 Majburiy maydonlar to‘ldirilgach «Saqlash» tugmasini bosing

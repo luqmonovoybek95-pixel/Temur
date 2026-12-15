@@ -96,6 +96,9 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   const [activeTakingTest, setActiveTakingTest] = useState<TestItem | null>(null);
   const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
   const [testCompletedResult, setTestCompletedResult] = useState<TestResultItem | null>(null);
+  const [isSubmittingTest, setIsSubmittingTest] = useState(false);
+  const [isSavingTest, setIsSavingTest] = useState(false);
+  const [testToDelete, setTestToDelete] = useState<TestItem | null>(null);
 
   // Results inspection modal
   const [inspectingTestResults, setInspectingTestResults] = useState<TestItem | null>(null);
@@ -170,9 +173,9 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
     setQuestions(questions.filter((_, i) => i !== idx));
   };
 
-  const handleSaveTest = (e: React.FormEvent) => {
+  const handleSaveTest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (role === 'student') return;
+    if (role === 'student' || isSavingTest) return;
 
     if (!formTitle.trim()) {
       onShowToast('Test sarlavhasi kiritilishi shart', 'error');
@@ -209,61 +212,51 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
       createdAt: editingTest ? editingTest.createdAt : new Date().toISOString().slice(0, 10),
     };
 
-    CollegeDataService.saveTest(testItem);
-    setTests(CollegeDataService.getTests());
-    setIsModalOpen(false);
-    onShowToast(`"${testItem.title}" testi muvaffaqiyatli saqlandi!`, 'success');
-  };
-
-  const handleDeleteTest = (test: TestItem) => {
-    if (role === 'student') return;
-    if (window.confirm(`Haqiqatan ham "${test.title}" testini o‘chirmoqchimisiz?`)) {
-      CollegeDataService.deleteTest(test.id);
+    setIsSavingTest(true);
+    try {
+      await CollegeDataService.saveTest(testItem);
       setTests(CollegeDataService.getTests());
-      onShowToast('Test o‘chirildi', 'info');
+      setIsModalOpen(false);
+      onShowToast(`"${testItem.title}" testi serverda saqlandi!`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Testni saqlashda xatolik', 'error');
+    } finally {
+      setIsSavingTest(false);
     }
   };
 
-  // Student Test Submission
+  const confirmDeleteTest = async () => {
+    if (role === 'student' || !testToDelete) return;
+    try {
+      await CollegeDataService.deleteTest(testToDelete.id);
+      setTests(CollegeDataService.getTests());
+      onShowToast(`"${testToDelete.title}" testi o‘chirildi`, 'info');
+      setTestToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Testni o‘chirishda xatolik', 'error');
+    }
+  };
+
+  // Student Test Submission (Server-side grading)
   const startTestTaking = (test: TestItem) => {
     setActiveTakingTest(test);
     setUserAnswers({});
     setTestCompletedResult(null);
   };
 
-  const submitTestAnswers = () => {
-    if (!activeTakingTest) return;
-
-    let correctCount = 0;
-    activeTakingTest.questions.forEach((q, idx) => {
-      if (userAnswers[idx] === q.correctOptionIndex) {
-        correctCount++;
-      }
-    });
-
-    const totalQuestions = activeTakingTest.questions.length;
-    const percentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
-    const calculatedScore = totalQuestions > 0
-      ? Math.round((correctCount / totalQuestions) * activeTakingTest.maxScore * 10) / 10
-      : 0;
-
-    const result: TestResultItem = {
-      id: `res-${Date.now()}`,
-      testId: activeTakingTest.id,
-      studentId: currentUser.linkedEntityId || currentUser.id,
-      studentName: currentUser.fullName,
-      groupId: activeTakingTest.groupId,
-      score: calculatedScore,
-      maxScore: activeTakingTest.maxScore,
-      percentage,
-      passed: calculatedScore >= activeTakingTest.passingScore,
-      completedAt: new Date().toISOString(),
-    };
-
-    CollegeDataService.saveTestResult(result);
-    setTestResults(CollegeDataService.getTestResults());
-    setTestCompletedResult(result);
-    onShowToast(`Test yakunlandi! Natijangiz: ${calculatedScore} ball (${percentage}%)`, 'success');
+  const submitTestAnswers = async () => {
+    if (!activeTakingTest || isSubmittingTest) return;
+    setIsSubmittingTest(true);
+    try {
+      const result = await CollegeDataService.submitTestAnswers(activeTakingTest.id, userAnswers);
+      setTestResults(CollegeDataService.getTestResults());
+      setTestCompletedResult(result);
+      onShowToast(`Test yakunlandi! Natijangiz: ${result.score} ball (${result.percentage}%)`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Test javoblarini tekshirishda xatolik', 'error');
+    } finally {
+      setIsSubmittingTest(false);
+    }
   };
 
   // Filtered tests
@@ -445,7 +438,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => handleDeleteTest(test)}
+                        onClick={() => setTestToDelete(test)}
                         title="Testni o‘chirish"
                         className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-slate-100"
                       >
@@ -797,10 +790,11 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                disabled={isSavingTest}
+                className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Testni saqlash</span>
+                <span>{isSavingTest ? 'Saqlanmoqda...' : 'Testni saqlash'}</span>
               </button>
             </div>
           </form>
@@ -903,10 +897,11 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                   </span>
                   <button
                     type="button"
+                    disabled={isSubmittingTest}
                     onClick={submitTestAnswers}
-                    className="py-2.5 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs"
+                    className="py-2.5 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                   >
-                    Testni yakunlash va baholash
+                    {isSubmittingTest ? 'Tekshirilmoqda...' : 'Testni yakunlash va baholash'}
                   </button>
                 </div>
               </>
@@ -976,6 +971,40 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                 className="py-2 px-4 bg-slate-100 hover:bg-slate-200 font-bold rounded-xl"
               >
                 Yopish
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* TESTNI O‘CHIRISHNI TASDIQLASH MODALI */}
+      {testToDelete && (
+        <Modal
+          isOpen={!!testToDelete}
+          onClose={() => setTestToDelete(null)}
+          title="Testni o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
+              <div className="font-bold text-sm text-rose-800">
+                «{testToDelete.title}» testini o‘chirish
+              </div>
+              <p>Ushbu test va uning savollarini tizimdan o‘chirmoqchimisiz?</p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setTestToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteTest}
+                className="px-5 py-2 rounded-xl font-black bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Ha, o‘chirish
               </button>
             </div>
           </div>

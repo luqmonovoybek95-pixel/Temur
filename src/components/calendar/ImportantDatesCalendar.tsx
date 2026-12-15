@@ -18,17 +18,28 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
   const [dates, setDates] = useState<ImportantDateItem[]>(() =>
     CollegeDataService.getImportantDates()
   );
-  const groups = CollegeDataService.getGroups();
+  const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
 
   const [filterGroup, setFilterGroup] = useState<string>(currentGroupId || 'all');
   const [filterType, setFilterType] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [dateToDelete, setDateToDelete] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10));
   const [newType, setNewType] = useState<'oraliq' | 'imtihon' | 'topshiriq' | 'dam_olish' | 'tadbir'>('oraliq');
   const [newTargetGroup, setNewTargetGroup] = useState<string>('all');
   const [newDesc, setNewDesc] = useState('');
+
+  React.useEffect(() => {
+    const handleUpdate = () => {
+      setDates(CollegeDataService.getImportantDates());
+      setGroups(CollegeDataService.getGroups());
+    };
+    window.addEventListener('syt-storage-update', handleUpdate);
+    return () => window.removeEventListener('syt-storage-update', handleUpdate);
+  }, []);
 
   const filteredDates = useMemo(() => {
     return dates
@@ -40,7 +51,7 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [dates, filterGroup, filterType]);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) {
       onShowToast('Sarlavha kiritilishi shart', 'error');
@@ -56,20 +67,30 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
       description: newDesc.trim() || undefined,
     };
 
-    CollegeDataService.saveImportantDate(created);
-    setDates(CollegeDataService.getImportantDates());
-    setIsModalOpen(false);
-    setNewTitle('');
-    setNewDesc('');
-    onShowToast('Muhim sana kalendarga muvaffaqiyatli kiritildi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveImportantDate(created);
+      setDates(CollegeDataService.getImportantDates());
+      setIsModalOpen(false);
+      setNewTitle('');
+      setNewDesc('');
+      onShowToast('Muhim sana kalendarga serverda saqlandi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Sanani saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    if (role === 'student') return;
-    if (window.confirm('Ushbu sanani o‘chirmoqchimisiz?')) {
-      CollegeDataService.deleteImportantDate(id);
+  const confirmDelete = async () => {
+    if (role === 'student' || !dateToDelete) return;
+    try {
+      await CollegeDataService.deleteImportantDate(dateToDelete);
       setDates(CollegeDataService.getImportantDates());
       onShowToast('Sana o‘chirildi', 'info');
+      setDateToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Sanani o‘chirishda xatolik', 'error');
     }
   };
 
@@ -214,7 +235,7 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
 
                 {role !== 'student' && (
                   <button
-                    onClick={() => handleDelete(item.id)}
+                    onClick={() => setDateToDelete(item.id)}
                     className="self-end sm:self-center p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                     title="Sanani o‘chirish"
                   >
@@ -322,12 +343,41 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2.5 rounded-xl font-bold bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer"
+                disabled={isSaving}
+                className="px-4 py-2.5 rounded-xl font-bold bg-blue-900 hover:bg-blue-800 text-white shadow-xs cursor-pointer disabled:opacity-50"
               >
-                Saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {dateToDelete && (
+        <Modal
+          isOpen={!!dateToDelete}
+          onClose={() => setDateToDelete(null)}
+          title="Sanani o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700">Ushbu muhim sanani taqvimdan o‘chirmoqchimisiz?</p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDateToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Ha, o‘chirish
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

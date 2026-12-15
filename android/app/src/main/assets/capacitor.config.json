@@ -3,10 +3,13 @@
 	"appName": "Sirdaryo Yuridik Texnikumi",
 	"webDir": "dist",
 	"server": {
-		"androidScheme": "https"
+		"url": "https://ais-pre-o3dmiq6rt5myn2pzvkf6ba-396094646265.asia-southeast1.run.app",
+		"androidScheme": "https",
+		"cleartext": false,
+		"errorPath": "offline.html"
 	},
 	"android": {
-		"allowMixedContent": true,
+		"allowMixedContent": false,
 		"captureInput": true,
 		"webContentsDebuggingEnabled": false
 	}

@@ -3,11 +3,9 @@ import {
   Calendar,
   BookOpenCheck,
   CheckSquare,
-  Award,
-  Clock,
   Layers,
-  Sparkles,
   FileText,
+  AlertTriangle,
 } from 'lucide-react';
 import { NavTabId } from '../layout/Sidebar';
 import { UserAccount } from '../../types';
@@ -23,29 +21,67 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   currentUser,
   onNavigate,
 }) => {
+  const settings = CollegeDataService.getSettings();
   const timetable = CollegeDataService.getTimetable();
   const homeworks = CollegeDataService.getHomeworks();
   const groups = CollegeDataService.getGroups();
+  const attendance = CollegeDataService.getAttendance();
 
-  const todayWeekday = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'][
-    new Date().getDay()
-  ];
+  const displayCollegeName = settings.collegeName || 'Sirdaryo Yuridik Texnikumi';
+  const displayLogoUrl = CollegeDataService.getLogoUrl();
 
-  // Lessons taught by this teacher today
-  const myTodayLessons = timetable.filter(
+  const todayWeekday = [
+    'Yakshanba',
+    'Dushanba',
+    'Seshanba',
+    'Chorshanba',
+    'Payshanba',
+    'Juma',
+    'Shanba',
+  ][new Date().getDay()];
+
+  const nameLower = currentUser.fullName.toLowerCase();
+
+  // Lessons taught by this teacher
+  const myLessonsAll = timetable.filter(
     (l) =>
-      l.day === todayWeekday &&
-      (l.teacherName.toLowerCase().includes(currentUser.fullName.toLowerCase()) ||
-        (l.splitSecondaryTeacher &&
-          l.splitSecondaryTeacher.toLowerCase().includes(currentUser.fullName.toLowerCase())))
+      l.teacherId === currentUser.linkedEntityId ||
+      l.teacherName.toLowerCase().includes(nameLower) ||
+      (l.splitSecondaryTeacher && l.splitSecondaryTeacher.toLowerCase().includes(nameLower))
   );
+  const myTodayLessons = myLessonsAll.filter((l) => l.day === todayWeekday);
 
   const curatedGroups = groups.filter(
     (g) =>
       g.curatorTeacherId === currentUser.linkedEntityId ||
       (g.curatorName &&
-        (g.curatorName.toLowerCase().includes(currentUser.fullName.toLowerCase()) ||
-          currentUser.fullName.toLowerCase().includes(g.curatorName.toLowerCase())))
+        (g.curatorName.toLowerCase().includes(nameLower) ||
+          nameLower.includes(g.curatorName.toLowerCase())))
+  );
+
+  // Unique groups taught or curated by this teacher
+  const myGroupIds = Array.from(
+    new Set([...myLessonsAll.map((l) => l.groupId), ...curatedGroups.map((g) => g.id)])
+  ).filter(Boolean);
+  const myGroups = groups.filter((g) => myGroupIds.includes(g.id));
+
+  // Real attendance % for this teacher's groups
+  const myAttRecords =
+    myGroupIds.length > 0
+      ? attendance.filter((a) => myGroupIds.includes(a.groupId))
+      : attendance;
+  const attRate =
+    myAttRecords.length > 0
+      ? Math.round(
+          (myAttRecords.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length /
+            myAttRecords.length) *
+            100
+        )
+      : 0;
+
+  // 3+ consecutive absence alerts for curated groups
+  const curatorAbsenceAlerts = curatedGroups.flatMap((g) =>
+    CollegeDataService.getConsecutiveAbsenceAlerts(g.id)
   );
 
   return (
@@ -54,7 +90,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       <div className="rounded-2xl bg-gradient-to-r from-blue-950 to-indigo-900 p-6 sm:p-8 text-white shadow-lg border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 mb-2">
-            <SytLogo size="md" textColor="light" />
+            <SytLogo
+              size="md"
+              textColor="light"
+              collegeName={displayCollegeName}
+              logoUrl={displayLogoUrl}
+            />
             <span className="px-2.5 py-1 rounded-full bg-emerald-400/20 text-emerald-300 text-xs font-bold">
               O‘qituvchi ish maydoni
             </span>
@@ -93,6 +134,40 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         </div>
       </div>
 
+      {/* Kurator ogohlantirishi: ketma-ket 3+ dars qoldirgan o'quvchilar */}
+      {curatorAbsenceAlerts.length > 0 && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 border-2 border-rose-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-rose-900 font-black text-sm">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <span>
+                Kurator ogohlantirishi: Ketma-ket 3+ dars qoldirgan o‘quvchilar ({curatorAbsenceAlerts.length} nafar)
+              </span>
+            </div>
+            <button
+              onClick={() => onNavigate('curator')}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Batafsil ko‘rish →
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {curatorAbsenceAlerts.map((alert) => (
+              <div
+                key={alert.studentId}
+                className="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs flex items-center gap-2"
+              >
+                <span className="font-bold text-slate-900">{alert.studentName}</span>
+                <span className="text-slate-500">({alert.groupName})</span>
+                <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                  {alert.consecutiveCount} ta ketma-ket
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div
@@ -115,8 +190,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Guruhlarim</span>
             <Layers className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-slate-900">2 ta</div>
-          <div className="text-[10px] text-slate-500 font-medium mt-1">12-guruh, 21-guruh</div>
+          <div className="text-2xl font-black text-slate-900">{myGroups.length} ta</div>
+          <div className="text-[10px] text-slate-500 font-medium mt-1 truncate">
+            {myGroups.length > 0 ? myGroups.map((g) => g.name).join(', ') : 'Darslar biriktirilmagan'}
+          </div>
         </div>
 
         <div
@@ -127,7 +204,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Davomat nazorati</span>
             <CheckSquare className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-black text-indigo-700">96%</div>
+          <div className="text-2xl font-black text-indigo-700">{attRate}%</div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">O‘rtacha qatnashish</div>
         </div>
 
@@ -154,7 +231,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             </div>
             <button
               onClick={() => onNavigate('timetable')}
-              className="text-xs font-bold text-blue-900 hover:underline"
+              className="text-xs font-bold text-blue-900 hover:underline cursor-pointer"
             >
               Haftalik jadval →
             </button>
@@ -184,7 +261,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </span>
                     <button
                       onClick={() => onNavigate('journal')}
-                      className="py-1 px-2.5 bg-blue-900 text-white font-bold rounded-lg hover:bg-blue-800"
+                      className="py-1 px-2.5 bg-blue-900 text-white font-bold rounded-lg hover:bg-blue-800 cursor-pointer"
                     >
                       Jurnal
                     </button>
@@ -207,7 +284,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           <div className="space-y-2">
             <button
               onClick={() => onNavigate('journal')}
-              className="w-full p-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-950 font-bold text-xs flex items-center gap-3 transition-colors text-left"
+              className="w-full p-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-950 font-bold text-xs flex items-center gap-3 transition-colors text-left cursor-pointer"
             >
               <BookOpenCheck className="w-5 h-5 text-blue-900" />
               <div>
@@ -218,7 +295,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
             <button
               onClick={() => onNavigate('attendance')}
-              className="w-full p-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold text-xs flex items-center gap-3 transition-colors text-left"
+              className="w-full p-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold text-xs flex items-center gap-3 transition-colors text-left cursor-pointer"
             >
               <CheckSquare className="w-5 h-5 text-emerald-700" />
               <div>
@@ -229,7 +306,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
             <button
               onClick={() => onNavigate('homework')}
-              className="w-full p-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold text-xs flex items-center gap-3 transition-colors text-left"
+              className="w-full p-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold text-xs flex items-center gap-3 transition-colors text-left cursor-pointer"
             >
               <FileText className="w-5 h-5 text-amber-700" />
               <div>

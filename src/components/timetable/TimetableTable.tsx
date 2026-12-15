@@ -54,7 +54,7 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
   );
 
   // Filters
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('grp-12');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(groups[0]?.id || '');
   const [selectedTeacherName, setSelectedTeacherName] = useState<string>('all');
   const [selectedDayFilter, setSelectedDayFilter] = useState<string>('all');
 
@@ -68,11 +68,15 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
   // Reload when storage updates
   React.useEffect(() => {
     const handleUpdate = () => {
+      const nextGroups = CollegeDataService.getGroups();
       setTimetable(CollegeDataService.getTimetable());
-      setGroups(CollegeDataService.getGroups());
+      setGroups(nextGroups);
       setTeachers(CollegeDataService.getTeachers());
       setSubjects(CollegeDataService.getSubjects());
       setSettings(CollegeDataService.getSettings());
+      setSelectedGroupId((prev) =>
+        prev && nextGroups.some((g) => g.id === prev) ? prev : nextGroups[0]?.id || ''
+      );
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
@@ -126,16 +130,20 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
     return ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
   }, [selectedDayFilter, todayWeekdayName, tomorrowWeekdayName]);
 
-  const handleSaveLesson = (lesson: TimetableLesson) => {
-    CollegeDataService.saveLesson(lesson);
+  const handleSaveLesson = async (lesson: TimetableLesson) => {
+    await CollegeDataService.saveLesson(lesson);
     setTimetable(CollegeDataService.getTimetable());
-    onShowToast('Dars jadvali muvaffaqiyatli saqlandi', 'success');
+    onShowToast('Dars jadvali serverda muvaffaqiyatli saqlandi', 'success');
   };
 
-  const handleDeleteLesson = (lessonId: string) => {
-    CollegeDataService.deleteLesson(lessonId);
-    setTimetable(CollegeDataService.getTimetable());
-    onShowToast('Dars jadvaldan o‘chirildi', 'success');
+  const handleDeleteLesson = async (lessonId: string) => {
+    try {
+      await CollegeDataService.deleteLesson(lessonId);
+      setTimetable(CollegeDataService.getTimetable());
+      onShowToast('Dars jadvaldan o‘chirildi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Darsni o‘chirishda xatolik', 'error');
+    }
   };
 
   const handlePrint = () => {
@@ -613,8 +621,18 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
           👈 Jadvalni to‘liq ko‘rish uchun chapga-o‘ngga suring 👉
         </div>
 
-        {/* Document Header exactly as photographed */}
+        {/* Document Header with dynamic college logo */}
         <div className="text-center pb-4 mb-4 border-b border-slate-900">
+          <div className="flex items-center justify-center gap-2.5 mb-2">
+            <img
+              src={CollegeDataService.getLogoUrl()}
+              alt={settings.collegeName}
+              className="w-10 h-10 rounded-full object-contain border border-slate-300 bg-white shrink-0"
+            />
+            <span className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wide">
+              {settings.collegeName || 'Sirdaryo Yuridik Texnikumi'}
+            </span>
+          </div>
           <div className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
             {settings.academicYear} o‘quv yili {settings.currentSemester}-semestr bo‘yicha
           </div>

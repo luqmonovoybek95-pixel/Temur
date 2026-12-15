@@ -5,9 +5,6 @@ import {
   BookOpenCheck,
   CheckSquare,
   Award,
-  Users,
-  GraduationCap,
-  Briefcase,
   Layers,
   BookOpen,
   FileText,
@@ -19,6 +16,8 @@ import {
   UserCheck,
   User,
   FileQuestion,
+  GraduationCap,
+  Briefcase,
 } from 'lucide-react';
 import { UserRole } from '../../types';
 import { CollegeDataService } from '../../services/storage';
@@ -52,6 +51,8 @@ interface SidebarProps {
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   currentUserName?: string;
+  collegeName?: string;
+  logoUrl?: string;
 }
 
 interface MenuItem {
@@ -68,15 +69,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile,
   onCloseMobile,
   currentUserName,
+  collegeName = 'Sirdaryo Yuridik Texnikumi',
+  logoUrl = '/api/logo?v=0',
 }) => {
-  // Check if current user is curator of any group
   const isCurator = useMemo(() => {
     if (role === 'admin') return true;
     if (role !== 'teacher' || !currentUserName) return false;
     const groups = CollegeDataService.getGroups();
     const qName = currentUserName.toLowerCase();
     return groups.some(
-      (g) => g.curatorName && (g.curatorName.toLowerCase().includes(qName) || qName.includes(g.curatorName.toLowerCase()))
+      (g) =>
+        g.curatorName &&
+        (g.curatorName.toLowerCase().includes(qName) || qName.includes(g.curatorName.toLowerCase()))
     );
   }, [role, currentUserName]);
 
@@ -189,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : studentSections;
 
   const content = (
-    <div className="h-full flex flex-col justify-between py-4 px-3">
+    <div className="h-full flex flex-col justify-between py-4 px-3 safe-top safe-bottom">
       <div className="space-y-6">
         {/* Mobile close button header */}
         <div className="lg:hidden flex items-center justify-between px-2 pb-2 border-b border-slate-200">
@@ -229,9 +233,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span>{item.label}</span>
                     </div>
                     {item.badge && (
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
-                        isActive ? 'bg-amber-400 text-slate-950' : 'bg-blue-100 text-blue-900'
-                      }`}>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
+                          isActive ? 'bg-amber-400 text-slate-950' : 'bg-blue-100 text-blue-900'
+                        }`}
+                      >
                         {item.badge}
                       </span>
                     )}
@@ -243,16 +249,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </div>
 
-      {/* Footer Branding Info */}
+      {/* Dynamic Footer Branding Info */}
       <div className="pt-4 border-t border-slate-200/80 px-2">
         <div className="flex items-center gap-2.5">
-          <img
-            src="/syt-logo.svg"
-            alt="SYT"
-            className="w-8 h-8 object-contain shrink-0"
-          />
-          <div>
-            <div className="text-xs font-bold text-slate-800 leading-tight">Sirdaryo YT</div>
+          <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 p-0.5 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+            <img
+              src={logoUrl || '/api/logo?v=0'}
+              alt={collegeName}
+              className="w-full h-full object-contain scale-110"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-slate-800 leading-tight truncate">{collegeName}</div>
             <div className="text-[10px] text-slate-400">Elektron ta’lim tizimi</div>
           </div>
         </div>
@@ -262,18 +270,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop sidebar */}
       <aside className="hidden lg:block w-64 xl:w-72 bg-white border-r border-slate-200/80 shrink-0 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto custom-scrollbar">
         {content}
       </aside>
 
-      {/* Mobile drawer */}
       {isOpenMobile && (
         <div className="lg:hidden fixed inset-0 z-[60] flex">
-          <div
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
-            onClick={onCloseMobile}
-          />
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={onCloseMobile} />
           <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white shadow-2xl z-10 overflow-y-auto">
             {content}
           </div>

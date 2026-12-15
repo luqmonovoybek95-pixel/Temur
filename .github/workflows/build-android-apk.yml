@@ -11,9 +11,12 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
-    name: Build Signed-Ready Debug APK
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -23,7 +26,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -50,7 +53,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Install npm dependencies
-        run: npm install --legacy-peer-deps
+        run: npm install
 
       - name: Type-check TypeScript
         run: npm run lint
@@ -64,23 +67,47 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Build APK (Signed Release or Debug fallback)
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-
-      - name: Verify and rename output APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Keystore secrets detected — building signed Release APK (versionCode=${{ github.run_number }})..."
+            KEYSTORE_FILE="${RUNNER_TEMP}/release-keystore.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            ./gradlew assembleRelease -PversionCode=${{ github.run_number }} --no-daemon
+            rm -f "$KEYSTORE_FILE"
+            APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          else
+            echo "Keystore secrets not set — building Debug APK (versionCode=${{ github.run_number }})..."
+            ./gradlew assembleDebug -PversionCode=${{ github.run_number }} --no-daemon
+            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          fi
           if [ ! -f "$APK_PATH" ]; then
             echo "APK was not generated at $APK_PATH"
             exit 1
           fi
-          cp "$APK_PATH" SirdaryoYuridikTexnikumi-debug.apk
-          ls -lh SirdaryoYuridikTexnikumi-debug.apk
+          cp "$APK_PATH" ../texnikum.apk
+          ls -lh ../texnikum.apk
 
       - name: Upload APK as GitHub Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Sirdaryo-Yuridik-Texnikumi-APK
-          path: SirdaryoYuridikTexnikumi-debug.apk
+          name: texnikum-apk
+          path: texnikum.apk
           retention-days: 30
+
+      - name: Publish texnikum.apk to GitHub Releases (main branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Texnikum v1.0.${{ github.run_number }}
+          make_latest: true
+          files: texnikum.apk
+          generate_release_notes: true

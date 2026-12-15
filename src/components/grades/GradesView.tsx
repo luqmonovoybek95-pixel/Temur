@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import { GradeRecord, Group, Subject, Student, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
-import { Award, Plus, Download, Printer, TrendingUp, Star, Filter } from 'lucide-react';
+import { Plus, Download, Printer, TrendingUp, Star } from 'lucide-react';
 import { Modal } from '../common/Modal';
 
 interface GradesViewProps {
@@ -27,14 +28,24 @@ export const GradesView: React.FC<GradesViewProps> = ({
 
   // Add Grade Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [newGrade, setNewGrade] = useState({
+  const [isSaving, setIsSaving] = useState(false);
+  const [gradeToDelete, setGradeToDelete] = useState<string | null>(null);
+  const [newGrade, setNewGrade] = useState<{
+    studentId: string;
+    subjectId: string;
+    gradeValue: number;
+    type: GradeRecord['type'];
+    date: string;
+    note: string;
+  }>({
     studentId: students[0]?.id || '',
     subjectId: subjects[0]?.id || '',
     gradeValue: 5,
-    type: 'Joriy' as const,
+    type: 'Joriy',
     date: new Date().toISOString().slice(0, 10),
     note: '',
   });
+  const canEditGrades = role === 'teacher';
 
   React.useEffect(() => {
     const handleUpdate = () => {
@@ -74,12 +85,14 @@ export const GradesView: React.FC<GradesViewProps> = ({
   const goodCount = filteredGrades.filter((g) => g.gradeValue === 4).length;
   const satisfactoryCount = filteredGrades.filter((g) => g.gradeValue === 3).length;
 
-  const handleCreateGrade = (e: React.FormEvent) => {
+  const handleCreateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditGrades || isSaving) return;
     const st = students.find((s) => s.id === newGrade.studentId);
     const sb = subjects.find((s) => s.id === newGrade.subjectId);
     if (!st || !sb) return;
 
+    const actor = CollegeDataService.getCurrentUser();
     const record: GradeRecord = {
       id: `grd-${Date.now()}`,
       studentId: st.id,
@@ -88,8 +101,8 @@ export const GradesView: React.FC<GradesViewProps> = ({
       groupName: st.groupName,
       subjectId: sb.id,
       subjectName: sb.name,
-      teacherId: 't-1',
-      teacherName: 'O‘qituvchi',
+      teacherId: actor?.linkedEntityId || actor?.id || 'teacher',
+      teacherName: actor?.fullName || 'O‘qituvchi',
       date: newGrade.date,
       gradeValue: Number(newGrade.gradeValue),
       type: newGrade.type,
@@ -97,19 +110,57 @@ export const GradesView: React.FC<GradesViewProps> = ({
       updatedAt: new Date().toISOString(),
     };
 
-    CollegeDataService.saveGrade(record);
-    setGrades(CollegeDataService.getGrades());
-    setIsModalOpen(false);
-    onShowToast('Baho jurnalga muvaffaqiyatli kiritildi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveGrade(record);
+      setGrades(CollegeDataService.getGrades());
+      setIsModalOpen(false);
+      onShowToast('Baho jurnalga serverda muvaffaqiyatli saqlandi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Bahoni saqlashda xatolik', 'error');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDeleteGrade = (id: string) => {
-    if (role === 'student') return;
-    if (window.confirm('Ushbu bahoni o‘chirishni tasdiqlaysizmi?')) {
-      CollegeDataService.deleteGrade(id);
+  const confirmDeleteGrade = async () => {
+    if (!canEditGrades || !gradeToDelete) return;
+    try {
+      await CollegeDataService.deleteGrade(gradeToDelete);
       setGrades(CollegeDataService.getGrades());
       onShowToast('Baho o‘chirildi', 'info');
+      setGradeToDelete(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Bahoni o‘chirishda xatolik', 'error');
     }
+  };
+
+  const handleExportExcel = () => {
+    const rows = filteredGrades.map((g, idx) => ({
+      '№': idx + 1,
+      'O‘quvchi': g.studentName,
+      Guruh: g.groupName,
+      Fan: g.subjectName,
+      'Baho turi': g.type,
+      Sana: g.date,
+      Baho: g.gradeValue,
+      Izoh: g.note || '—',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 28 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 8 },
+      { wch: 26 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Baholar');
+    XLSX.writeFile(wb, `baholar-hisoboti-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    onShowToast('Baholar hisoboti Excel formatida yuklandi', 'success');
   };
 
   return (
@@ -194,7 +245,7 @@ export const GradesView: React.FC<GradesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {role !== 'student' && (
+          {canEditGrades && (
             <button
               onClick={() => setIsModalOpen(true)}
               className="py-2 px-3 bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -203,6 +254,13 @@ export const GradesView: React.FC<GradesViewProps> = ({
               <span>Baho qo‘yish</span>
             </button>
           )}
+          <button
+            onClick={handleExportExcel}
+            className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Excel (.xlsx)</span>
+          </button>
           <button
             onClick={() => window.print()}
             className="py-2 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -258,10 +316,10 @@ export const GradesView: React.FC<GradesViewProps> = ({
                     </span>
                     <span>{g.date}</span>
                   </div>
-                  {role !== 'student' && (
+                  {canEditGrades && (
                     <button
                       type="button"
-                      onClick={() => handleDeleteGrade(g.id)}
+                      onClick={() => setGradeToDelete(g.id)}
                       className="text-xs font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
                     >
                       O‘chirish
@@ -294,7 +352,7 @@ export const GradesView: React.FC<GradesViewProps> = ({
                 <th className="py-3 px-3">Sana</th>
                 <th className="py-3 px-4 text-center">Baho</th>
                 <th className="py-3 px-3">Izoh</th>
-                {role !== 'student' && <th className="py-3 px-3 text-right">Amal</th>}
+                {canEditGrades && <th className="py-3 px-3 text-right">Amal</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -335,11 +393,11 @@ export const GradesView: React.FC<GradesViewProps> = ({
                       <td className="py-3 px-3 text-slate-500 italic max-w-xs truncate">
                         {g.note || '—'}
                       </td>
-                      {role !== 'student' && (
+                      {canEditGrades && (
                         <td className="py-3 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => handleDeleteGrade(g.id)}
+                            onClick={() => setGradeToDelete(g.id)}
                             className="text-xs font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
                           >
                             O‘chirish
@@ -467,12 +525,41 @@ export const GradesView: React.FC<GradesViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white disabled:opacity-50 cursor-pointer"
               >
-                Bahoni saqlash
+                {isSaving ? 'Saqlanmoqda...' : 'Bahoni saqlash'}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {gradeToDelete && (
+        <Modal
+          isOpen={!!gradeToDelete}
+          onClose={() => setGradeToDelete(null)}
+          title="Bahoni o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-700">Ushbu baho yozuvini tizimdan o‘chirmoqchimisiz?</p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setGradeToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteGrade}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Ha, o‘chirish
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

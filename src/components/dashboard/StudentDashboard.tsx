@@ -1,14 +1,9 @@
 import React from 'react';
 import {
-  GraduationCap,
   Calendar,
   Award,
   CheckSquare,
-  Clock,
-  Sparkles,
   FileText,
-  Bell,
-  Scale,
 } from 'lucide-react';
 import { NavTabId } from '../layout/Sidebar';
 import { UserAccount, Student } from '../../types';
@@ -24,22 +19,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   currentUser,
   onNavigate,
 }) => {
+  const settings = CollegeDataService.getSettings();
   const students = CollegeDataService.getStudents();
+  const groups = CollegeDataService.getGroups();
   const timetable = CollegeDataService.getTimetable();
   const grades = CollegeDataService.getGrades();
+  const attendance = CollegeDataService.getAttendance();
   const homeworks = CollegeDataService.getHomeworks();
-  const announcements = CollegeDataService.getAnnouncements();
+
+  const displayCollegeName = settings.collegeName || 'Sirdaryo Yuridik Texnikumi';
+  const displayLogoUrl = CollegeDataService.getLogoUrl();
+
+  const fallbackGroup = groups[0];
 
   // Find linked student entity
-  const student =
+  const student: Student =
     students.find((s) => s.id === currentUser.linkedEntityId) ||
     students.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase()) ||
     students.find((s) => s.id === currentUser.id) || {
       id: currentUser.linkedEntityId || currentUser.id,
       fullName: currentUser.fullName,
       login: currentUser.login,
-      groupId: 'grp-12',
-      groupName: '12-guruh',
+      groupId: fallbackGroup?.id || '',
+      groupName: fallbackGroup?.name || 'Guruh biriktirilmagan',
       phone: currentUser.phone || '—',
       status: 'Faol',
       averageGrade: 0,
@@ -47,25 +49,57 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       createdAt: currentUser.createdAt,
     };
 
-  const studentGrades = grades.filter((g) => g.studentId === student?.id);
+  const studentGrades = grades.filter((g) => g.studentId === student.id);
+  const studentAvgGrade =
+    studentGrades.length > 0
+      ? (
+          studentGrades.reduce((sum, g) => sum + g.gradeValue, 0) / studentGrades.length
+        ).toFixed(1)
+      : (student.averageGrade || 0).toFixed(1);
+
+  const studentAttRecords = attendance.filter((a) => a.studentId === student.id);
+  const studentAttPercent =
+    studentAttRecords.length > 0
+      ? Math.round(
+          (studentAttRecords.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length /
+            studentAttRecords.length) *
+            100
+        )
+      : student.attendancePercent ?? 100;
+
+  const studentHomeworks = student.groupId
+    ? homeworks.filter((h) => h.groupId === student.groupId)
+    : homeworks;
 
   // Today & Tomorrow
-  const todayWeekday = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'][
-    new Date().getDay()
-  ];
-  const tomorrowWeekday = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'][
-    (new Date().getDay() + 1) % 7
-  ];
+  const todayWeekday = [
+    'Yakshanba',
+    'Dushanba',
+    'Seshanba',
+    'Chorshanba',
+    'Payshanba',
+    'Juma',
+    'Shanba',
+  ][new Date().getDay()];
+  const tomorrowWeekday = [
+    'Yakshanba',
+    'Dushanba',
+    'Seshanba',
+    'Chorshanba',
+    'Payshanba',
+    'Juma',
+    'Shanba',
+  ][(new Date().getDay() + 1) % 7];
 
   const todayLessons = timetable.filter(
-    (l) => l.groupId === student?.groupId && l.day === todayWeekday && l.subjectName
+    (l) => l.groupId === student.groupId && l.day === todayWeekday && l.subjectName
   );
   const tomorrowLessons = timetable.filter(
-    (l) => l.groupId === student?.groupId && l.day === tomorrowWeekday && l.subjectName
+    (l) => l.groupId === student.groupId && l.day === tomorrowWeekday && l.subjectName
   );
 
-  const groups = CollegeDataService.getGroups();
-  const studentGroup = groups.find((g) => g.id === student?.groupId);
+  const studentGroup = groups.find((g) => g.id === student.groupId);
+  const groupDisplayName = studentGroup?.name || student.groupName || 'Guruh biriktirilmagan';
   const curatorDisplay =
     studentGroup?.curatorName &&
     studentGroup.curatorName !== 'Sinf kuratori hali tayinlanmagan' &&
@@ -80,26 +114,33 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
-              <SytLogo size="md" textColor="light" />
+              <SytLogo
+                size="md"
+                textColor="light"
+                collegeName={displayCollegeName}
+                logoUrl={displayLogoUrl}
+              />
               <span className="px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-bold">
                 O‘quvchi shaxsiy kabineti
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Assalomu alaykum, {student?.fullName || currentUser.fullName}!
+              Assalomu alaykum, {student.fullName || currentUser.fullName}!
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium pt-1">
               <span className="px-2.5 py-1 rounded-lg bg-blue-900/80 border border-blue-700/60 font-bold text-white">
-                Guruh: {studentGroup?.name || student?.groupName || '12-guruh'}
+                Guruh: {groupDisplayName}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-200 font-semibold">
-                Yo‘nalish: {studentGroup?.specialty || 'Kompyuter tarmoqlari va IT'}
+                Yo‘nalish: {studentGroup?.specialty || settings.departmentName}
               </span>
-              <span className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 ${
-                curatorDisplay !== 'Sinf kuratori hali tayinlanmagan'
-                  ? 'bg-amber-400/15 border-amber-400/40 text-amber-200'
-                  : 'bg-slate-800 border-slate-700 text-slate-400'
-              }`}>
+              <span
+                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 ${
+                  curatorDisplay !== 'Sinf kuratori hali tayinlanmagan'
+                    ? 'bg-amber-400/15 border-amber-400/40 text-amber-200'
+                    : 'bg-slate-800 border-slate-700 text-slate-400'
+                }`}
+              >
                 <span>Sinf kuratori:</span>
                 <b className="font-bold">{curatorDisplay}</b>
               </span>
@@ -129,7 +170,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         </div>
       </div>
 
-      {/* KPI Cards: Mening baholarim, Mening davomatim */}
+      {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div
           onClick={() => onNavigate('grades')}
@@ -140,9 +181,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <Award className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900">
-            {student?.averageGrade || 4.8} / 5.0
+            {studentAvgGrade} / 5.0
           </div>
-          <div className="text-[10px] text-emerald-700 font-bold mt-1">A’lo darajadagi o‘zlashtirish</div>
+          <div className="text-[10px] text-emerald-700 font-bold mt-1">
+            {studentGrades.length > 0 ? `${studentGrades.length} ta baho asosida` : 'Baholar kutilmoqda'}
+          </div>
         </div>
 
         <div
@@ -154,7 +197,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <CheckSquare className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-blue-900">
-            {student?.attendancePercent || 96}%
+            {studentAttPercent}%
           </div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Darslarga qatnashish</div>
         </div>
@@ -168,7 +211,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <Calendar className="w-4 h-4 text-indigo-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900">
-            {todayLessons.length || 3} ta
+            {todayLessons.length} ta
           </div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">{todayWeekday} kungi darslar</div>
         </div>
@@ -182,7 +225,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <FileText className="w-4 h-4 text-amber-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-amber-600">
-            {homeworks.length} ta
+            {studentHomeworks.length} ta
           </div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Topshirish muddatlari</div>
         </div>
@@ -195,11 +238,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="flex items-center justify-between pb-2 border-b border-slate-100">
             <div>
               <h3 className="text-sm font-bold text-slate-900">Bugungi darslar ({todayWeekday})</h3>
-              <p className="text-[11px] text-slate-500">12-guruh rasmiy jadvali</p>
+              <p className="text-[11px] text-slate-500">{groupDisplayName} rasmiy jadvali</p>
             </div>
             <button
               onClick={() => onNavigate('timetable')}
-              className="text-xs font-bold text-blue-900 hover:underline"
+              className="text-xs font-bold text-blue-900 hover:underline cursor-pointer"
             >
               Haftalik jadval →
             </button>
@@ -280,35 +323,39 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <h3 className="text-sm font-bold text-slate-900">Mening so‘nggi baholarim</h3>
             <button
               onClick={() => onNavigate('grades')}
-              className="text-xs font-bold text-blue-900 hover:underline"
+              className="text-xs font-bold text-blue-900 hover:underline cursor-pointer"
             >
               Barcha baholar →
             </button>
           </div>
 
           <div className="space-y-2">
-            {studentGrades.slice(0, 4).map((g) => (
-              <div
-                key={g.id}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-xs"
-              >
-                <div>
-                  <div className="font-bold text-slate-900">{g.subjectName}</div>
-                  <div className="text-[11px] text-slate-500">{g.date} · {g.type}</div>
-                </div>
-                <span
-                  className={`w-7 h-7 rounded-lg inline-flex items-center justify-center font-black text-xs ${
-                    g.gradeValue === 5
-                      ? 'bg-emerald-600 text-white'
-                      : g.gradeValue === 4
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-amber-500 text-white'
-                  }`}
+            {studentGrades.length > 0 ? (
+              studentGrades.slice(0, 4).map((g) => (
+                <div
+                  key={g.id}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-xs"
                 >
-                  {g.gradeValue}
-                </span>
-              </div>
-            ))}
+                  <div>
+                    <div className="font-bold text-slate-900">{g.subjectName}</div>
+                    <div className="text-[11px] text-slate-500">{g.date} · {g.type}</div>
+                  </div>
+                  <span
+                    className={`w-7 h-7 rounded-lg inline-flex items-center justify-center font-black text-xs ${
+                      g.gradeValue === 5
+                        ? 'bg-emerald-600 text-white'
+                        : g.gradeValue === 4
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-amber-500 text-white'
+                    }`}
+                  >
+                    {g.gradeValue}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="p-4 text-center text-xs text-slate-400">Hali baholar qo‘yilmagan.</div>
+            )}
           </div>
         </div>
 
@@ -317,25 +364,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <h3 className="text-sm font-bold text-slate-900">Yaqinlashayotgan topshiriqlar</h3>
             <button
               onClick={() => onNavigate('homework')}
-              className="text-xs font-bold text-blue-900 hover:underline"
+              className="text-xs font-bold text-blue-900 hover:underline cursor-pointer"
             >
               Barchasi →
             </button>
           </div>
 
           <div className="space-y-2">
-            {homeworks.slice(0, 3).map((hw) => (
-              <div
-                key={hw.id}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs"
-              >
-                <div className="flex items-center justify-between font-bold text-slate-900">
-                  <span>{hw.subjectName}</span>
-                  <span className="text-[10px] text-rose-600">Muddati: {hw.dueDate}</span>
+            {studentHomeworks.length > 0 ? (
+              studentHomeworks.slice(0, 3).map((hw) => (
+                <div
+                  key={hw.id}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs"
+                >
+                  <div className="flex items-center justify-between font-bold text-slate-900">
+                    <span>{hw.subjectName}</span>
+                    <span className="text-[10px] text-rose-600">Muddati: {hw.dueDate}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 font-medium truncate">{hw.topic}</div>
                 </div>
-                <div className="text-[11px] text-slate-600 font-medium truncate">{hw.topic}</div>
-              </div>
-            ))}
+              ))
+            ) : (
+              <div className="p-4 text-center text-xs text-slate-400">Faol uy vazifalari yo‘q.</div>
+            )}
           </div>
         </div>
       </div>

@@ -2,14 +2,16 @@ export type UserRole = 'admin' | 'teacher' | 'student';
 
 export interface UserAccount {
   id: string;
+  texnikumId?: string;
   login: string;
-  passwordHash: string; // Plain/hashed for demo & auth verification
+  passwordHash?: string; // Server-only; never returned to browser
   fullName: string;
   role: UserRole;
   email?: string;
   phone?: string;
   avatarUrl?: string;
   isActive: boolean;
+  mustChangePassword?: boolean;
   linkedEntityId?: string; // studentId or teacherId
   createdAt: string;
   lastLogin?: string;
@@ -17,6 +19,7 @@ export interface UserAccount {
 
 export interface Student {
   id: string;
+  texnikumId?: string;
   fullName: string;
   groupId: string;
   groupName: string;
@@ -25,7 +28,7 @@ export interface Student {
   email?: string;
   birthDate?: string;
   address?: string;
-  status: 'Faol' | 'Akademik ta\'til' | 'Chetlashtirilgan';
+  status: 'Faol' | "Akademik ta'til" | 'Chetlashtirilgan';
   averageGrade: number;
   attendancePercent: number;
   notes?: string;
@@ -34,36 +37,39 @@ export interface Student {
 
 export interface Teacher {
   id: string;
+  texnikumId?: string;
   fullName: string;
   login: string;
   phone: string;
   email?: string;
-  degree?: string; // Mutaxassis, Katta o'qituvchi, etc.
+  degree?: string;
   subjectIds: string[];
   subjectNames: string[];
   groupIds: string[];
   groupNames: string[];
-  status: 'Faol' | 'Mehnat ta\'tilida' | 'Nofaol';
+  status: 'Faol' | "Mehnat ta'tilida" | 'Nofaol';
   createdAt: string;
 }
 
 export interface Group {
   id: string;
-  name: string; // e.g. "12-guruh"
-  specialty: string; // e.g. "Kompyuter tarmoqlari va IT" or "Yuridik xizmat"
-  courseYear: number; // 1, 2, 3
+  texnikumId?: string;
+  name: string;
+  specialty: string;
+  courseYear: number;
   curatorTeacherId?: string;
-  curatorName: string; // Sinf kuratori / Guruh rahbari
+  curatorName: string;
   curatorPhone?: string;
   curatorEmail?: string;
   curatorRoom?: string;
-  academicYear: string; // "2026-2027"
-  semester: number; // 1 or 2
+  academicYear: string;
+  semester: number;
   studentCount: number;
 }
 
 export interface Subject {
   id: string;
+  texnikumId?: string;
   code?: string;
   name: string;
   teacherIds: string[];
@@ -75,28 +81,36 @@ export interface Subject {
   status: 'Faol' | 'Nofaol';
 }
 
-export type Weekday = 'Dushanba' | 'Seshanba' | 'Chorshanba' | 'Payshanba' | 'Juma' | 'Shanba' | 'Yakshanba';
+export type Weekday =
+  | 'Dushanba'
+  | 'Seshanba'
+  | 'Chorshanba'
+  | 'Payshanba'
+  | 'Juma'
+  | 'Shanba'
+  | 'Yakshanba';
 
 export interface LessonSlot {
-  pairNumber: number; // 1, 2, 3, 4
-  pairRoman: string; // "I", "II", "III", "IV"
-  startTime: string; // "08:30"
-  endTime: string; // "09:50"
-  timeLabel: string; // "08:30-09:50"
+  pairNumber: number;
+  pairRoman: string;
+  startTime: string;
+  endTime: string;
+  timeLabel: string;
 }
 
 export type SlotColorType = 'white' | 'red' | 'green' | 'amber' | 'blue' | 'purple';
 
 export interface TimetableLesson {
   id: string;
+  texnikumId?: string;
   groupId: string;
   groupName: string;
   academicYear: string;
   semester: number;
   day: Weekday;
-  pairNumber: number; // 1, 2, 3, 4
-  pairRoman: string; // "I", "II", "III", "IV"
-  time: string; // "08:30-09:50"
+  pairNumber: number;
+  pairRoman: string;
+  time: string;
   subjectId: string;
   subjectName: string;
   teacherId: string;
@@ -104,7 +118,6 @@ export interface TimetableLesson {
   room: string;
   colorType?: SlotColorType;
   colorNote?: string;
-  // For split pairs (like in the photo: Fizika va astranomiya / Axborot texnalogiyalari):
   isSplit?: boolean;
   splitSecondarySubject?: string;
   splitSecondaryTeacher?: string;
@@ -116,6 +129,7 @@ export type AttendanceStatus = 'Keldi' | 'Kelmadi' | 'Sababli';
 
 export interface AttendanceRecord {
   id: string;
+  texnikumId?: string;
   lessonId?: string;
   studentId: string;
   studentName: string;
@@ -125,7 +139,7 @@ export interface AttendanceRecord {
   subjectName: string;
   teacherId: string;
   teacherName: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   pairNumber: number;
   status: AttendanceStatus;
   note?: string;
@@ -134,6 +148,7 @@ export interface AttendanceRecord {
 
 export interface GradeRecord {
   id: string;
+  texnikumId?: string;
   lessonId?: string;
   studentId: string;
   studentName: string;
@@ -143,8 +158,8 @@ export interface GradeRecord {
   subjectName: string;
   teacherId: string;
   teacherName: string;
-  date: string; // YYYY-MM-DD
-  gradeValue: number; // 2, 3, 4, 5
+  date: string;
+  gradeValue: number;
   type: 'Joriy' | 'Oraliq' | 'Yakuniy' | 'Amaliy' | 'Mustaqil ish';
   note?: string;
   updatedAt: string;
@@ -152,6 +167,7 @@ export interface GradeRecord {
 
 export interface JournalLessonTopic {
   id: string;
+  texnikumId?: string;
   groupId: string;
   subjectId: string;
   teacherId: string;
@@ -165,6 +181,7 @@ export interface JournalLessonTopic {
 
 export interface HomeworkItem {
   id: string;
+  texnikumId?: string;
   groupId: string;
   groupName: string;
   subjectId: string;
@@ -176,14 +193,17 @@ export interface HomeworkItem {
   topic: string;
   description: string;
   fileAttachment?: string;
-  status: 'Faol' | 'Muddati o\'tgan';
+  status: 'Faol' | "Muddati o'tgan";
 }
 
 export interface AnnouncementItem {
   id: string;
+  texnikumId?: string;
+  targetTexnikumId?: string;
   title: string;
   content: string;
   authorName: string;
+  authorRole?: UserRole;
   targetRole: 'All' | 'Teacher' | 'Student';
   targetGroupId?: string;
   date: string;
@@ -192,6 +212,7 @@ export interface AnnouncementItem {
 
 export interface GroupMaterial {
   id: string;
+  texnikumId?: string;
   groupId: string;
   groupName?: string;
   courseYear?: number;
@@ -201,7 +222,8 @@ export interface GroupMaterial {
   fileName?: string;
   fileSize?: string;
   fileUrl?: string;
-  fileData?: string; // Base64 data URL for downloaded / previewed files
+  fileData?: string; // Transient upload payload or downloaded data URL; stored in chunks/Cloud Storage on server
+  chunkCount?: number;
   author: string;
   uploadDate: string;
   description?: string;
@@ -209,7 +231,8 @@ export interface GroupMaterial {
 
 export interface ImportantDateItem {
   id: string;
-  groupId?: string; // all or specific group
+  texnikumId?: string;
+  groupId?: string;
   title: string;
   date: string;
   type: 'imtihon' | 'oraliq' | 'topshiriq' | 'dam_olish' | 'tadbir';
@@ -218,6 +241,7 @@ export interface ImportantDateItem {
 
 export interface AuditLogItem {
   id: string;
+  texnikumId?: string;
   timestamp: string;
   userName: string;
   userRole: UserRole;
@@ -230,11 +254,12 @@ export interface TestQuestion {
   id: string;
   questionText: string;
   options: string[];
-  correctOptionIndex: number;
+  correctOptionIndex?: number; // Stripped for students by server
 }
 
 export interface TestItem {
   id: string;
+  texnikumId?: string;
   title: string;
   subjectId: string;
   subjectName: string;
@@ -252,6 +277,7 @@ export interface TestItem {
 
 export interface TestResultItem {
   id: string;
+  texnikumId?: string;
   testId: string;
   studentId: string;
   studentName: string;
@@ -264,10 +290,14 @@ export interface TestResultItem {
 }
 
 export interface AppSettings {
+  id?: string;
+  texnikumId?: string;
   collegeName: string;
   departmentName: string;
   academicYear: string;
   currentSemester: number;
+  logoVersion?: number;
+  logoUrl?: string;
   lessonSlots: LessonSlot[];
   colorMeanings: {
     red: string;
@@ -275,15 +305,15 @@ export interface AppSettings {
     amber: string;
     white: string;
   };
-  firebaseConfig?: {
-    apiKey: string;
-    authDomain: string;
-    projectId: string;
-    storageBucket: string;
-    messagingSenderId: string;
-    appId: string;
-  };
   useFirebaseBackend: boolean;
+}
+
+export interface GeneratedCredential {
+  fullName: string;
+  groupName?: string;
+  login: string;
+  temporaryPassword: string;
+  role: UserRole;
 }
 
 export type ToastType = 'success' | 'error' | 'info';

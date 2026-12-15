@@ -1,4 +1,4 @@
-import {
+import type {
   UserAccount,
   Student,
   Teacher,
@@ -16,7 +16,7 @@ import {
   ImportantDateItem,
   TestItem,
   TestResultItem,
-} from '../types';
+} from '../types/index.ts';
 
 export const INITIAL_SETTINGS: AppSettings = {
   collegeName: 'Sirdaryo Yuridik Texnikumi',
@@ -536,7 +536,6 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
   {
     id: 'usr-admin',
     login: 'admin',
-    passwordHash: 'admin123',
     fullName: 'Sirdaryo YT Ma\'muriyat (Admin)',
     role: 'admin',
     email: 'admin@syt.uz',
@@ -547,48 +546,48 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
   {
     id: 'usr-teacher-1',
     login: 'qurbonaliyev_d',
-    passwordHash: 'teacher123',
     fullName: 'Qurbonaliyev Diyor',
     role: 'teacher',
     email: 'd.qurbonaliyev@syt.uz',
     phone: '+998 90 234 11 22',
     isActive: true,
+    mustChangePassword: true,
     linkedEntityId: 't-1',
     createdAt: '2026-08-15',
   },
   {
     id: 'usr-teacher-2',
     login: 'asadov_z',
-    passwordHash: 'teacher123',
     fullName: 'Asadov Ziyodulla',
     role: 'teacher',
     email: 'z.asadov@syt.uz',
     phone: '+998 91 345 66 77',
     isActive: true,
+    mustChangePassword: true,
     linkedEntityId: 't-2',
     createdAt: '2026-08-15',
   },
   {
     id: 'usr-student-1',
     login: 'jasur_akbarov',
-    passwordHash: 'student123',
     fullName: 'Akbarov Jasur Bobirovich',
     role: 'student',
     email: 'j.akbarov@student.syt.uz',
     phone: '+998 90 123 45 67',
     isActive: true,
+    mustChangePassword: true,
     linkedEntityId: 'std-1',
     createdAt: '2026-09-02',
   },
   {
     id: 'usr-student-2',
     login: 'madina_rahimova',
-    passwordHash: 'student123',
     fullName: 'Rahimova Madina Shuhratovna',
     role: 'student',
     email: 'm.rahimova@student.syt.uz',
     phone: '+998 91 234 56 78',
     isActive: true,
+    mustChangePassword: true,
     linkedEntityId: 'std-2',
     createdAt: '2026-09-02',
   },

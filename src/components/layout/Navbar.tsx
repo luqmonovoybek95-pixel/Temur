@@ -3,6 +3,7 @@ import { Menu, Bell, LogOut } from 'lucide-react';
 import { UserAccount } from '../../types';
 import { SytLogo } from '../common/SytLogo';
 import { ThemeAndFontControls } from '../common/ThemeAndFontControls';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 interface NavbarProps {
   currentUser: UserAccount;
@@ -10,6 +11,9 @@ interface NavbarProps {
   onToggleMobileSidebar: () => void;
   unreadAnnouncementsCount: number;
   onOpenAnnouncements: () => void;
+  collegeName?: string;
+  logoUrl?: string;
+  onOpenInstallPage?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -18,6 +22,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleMobileSidebar,
   unreadAnnouncementsCount,
   onOpenAnnouncements,
+  collegeName = 'Sirdaryo Yuridik Texnikumi',
+  logoUrl = '/api/logo?v=0',
+  onOpenInstallPage,
 }) => {
   const roleTitle =
     currentUser.role === 'admin'
@@ -34,30 +41,31 @@ export const Navbar: React.FC<NavbarProps> = ({
       : 'bg-blue-500/15 text-blue-300 border-blue-500/30';
 
   return (
-    <header className="h-16 bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 px-3 sm:px-6 flex items-center justify-between shadow-md select-none transition-colors">
-      {/* Left side: Hamburger + Official College Logo */}
-      <div className="flex items-center gap-3">
+    <header className="min-h-16 bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 px-3 sm:px-6 py-2 safe-top flex items-center justify-between shadow-md select-none transition-colors">
+      {/* Left side: Hamburger + Dynamic Texnikum Logo */}
+      <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
           onClick={onToggleMobileSidebar}
-          className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+          className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           aria-label="Menyu"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <SytLogo size="md" textColor="light" />
+        <SytLogo size="md" textColor="light" collegeName={collegeName} logoUrl={logoUrl} />
       </div>
 
-      {/* Right side: Theme & Font Controls + Announcements + Profile + Logout */}
-      <div className="flex items-center gap-2 sm:gap-3">
-        {/* Day/Night & Font Size Controls */}
+      {/* Right side: Install + Theme & Font Controls + Announcements + Profile + Logout */}
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <PWAInstallButton onOpenInstallPage={onOpenInstallPage} variant="compact" />
         <ThemeAndFontControls />
+
         {/* Notifications / Announcements */}
         <button
           type="button"
           onClick={onOpenAnnouncements}
-          className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+          className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           title="E’lonlar va xabarnomalar"
         >
           <Bell className="w-5 h-5" />
@@ -91,7 +99,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={onLogout}
-          className="p-2 rounded-xl text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors"
+          className="p-2 rounded-xl text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
           title="Tizimdan chiqish"
         >
           <LogOut className="w-5 h-5" />

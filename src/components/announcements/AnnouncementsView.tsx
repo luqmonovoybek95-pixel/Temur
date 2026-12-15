@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AnnouncementItem, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
 import { Modal } from '../common/Modal';
-import { Bell, Plus, Calendar, AlertTriangle, Trash2, CheckCircle2 } from 'lucide-react';
+import { Bell, Plus, Trash2 } from 'lucide-react';
 
 interface AnnouncementsViewProps {
   role: UserRole;
@@ -14,6 +14,10 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
     CollegeDataService.getAnnouncements()
   );
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [announcementToDelete, setAnnouncementToDelete] = useState<AnnouncementItem | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const collegeName = CollegeDataService.getSettings().collegeName || 'Sirdaryo Yuridik Texnikumi';
   const [formData, setFormData] = useState<Partial<AnnouncementItem>>({
     title: '',
     content: '',
@@ -27,6 +31,8 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
 
+  const canManage = role === 'admin';
+
   const filtered = announcements.filter((a) => {
     if (a.targetRole === 'All') return true;
     if (role === 'teacher' && a.targetRole === 'Teacher') return true;
@@ -35,7 +41,7 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
     return false;
   });
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title || !formData.content) {
       onShowToast('Sarlavha va matn kiritilishi shart', 'error');
@@ -46,24 +52,47 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
       id: `ann-${Date.now()}`,
       title: formData.title.trim(),
       content: formData.content.trim(),
-      authorName: role === 'admin' ? 'Texnikum Rahbariyati' : 'O‘qituvchi',
+      authorName:
+        role === 'admin'
+          ? `${collegeName} Rahbariyati`
+          : 'O‘qituvchi',
+      authorRole: role,
       targetRole: (formData.targetRole as any) || 'All',
       date: new Date().toISOString().slice(0, 10),
       priority: (formData.priority as any) || 'Muhim',
     };
 
-    CollegeDataService.saveAnnouncement(newAnn);
-    setAnnouncements(CollegeDataService.getAnnouncements());
-    setIsModalOpen(false);
-    onShowToast('E’lon muvaffaqiyatli chop etildi', 'success');
+    setIsSaving(true);
+    try {
+      await CollegeDataService.saveAnnouncement(newAnn);
+      setAnnouncements(CollegeDataService.getAnnouncements());
+      setIsModalOpen(false);
+      setFormData({
+        title: '',
+        content: '',
+        targetRole: 'All',
+        priority: 'Muhim',
+      });
+      onShowToast('E’lon serverda muvaffaqiyatli saqlandi va chop etildi', 'success');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    if (role !== 'admin') return;
-    if (window.confirm('Ushbu e’lonni o‘chirmoqchimisiz?')) {
-      CollegeDataService.deleteAnnouncement(id);
+  const handleConfirmDelete = async () => {
+    if (!canManage || !announcementToDelete) return;
+    setIsSaving(true);
+    try {
+      await CollegeDataService.deleteAnnouncement(announcementToDelete.id);
       setAnnouncements(CollegeDataService.getAnnouncements());
+      setAnnouncementToDelete(null);
       onShowToast('E’lon o‘chirildi', 'info');
+    } catch {
+      // Handled by api error listener
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -80,7 +109,7 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
           </p>
         </div>
 
-        {role === 'admin' && (
+        {canManage && (
           <button
             onClick={() => setIsModalOpen(true)}
             className="py-2 px-3.5 bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -92,52 +121,58 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
       </div>
 
       <div className="space-y-3">
-        {filtered.map((item) => {
-          const priorityBadge =
-            item.priority === 'Shoshilinch'
-              ? 'bg-rose-100 text-rose-800 border-rose-200'
-              : item.priority === 'Muhim'
-              ? 'bg-amber-100 text-amber-800 border-amber-200'
-              : 'bg-blue-50 text-blue-800 border-blue-200';
+        {filtered.length === 0 ? (
+          <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-400">
+            Hozircha e’lonlar mavjud emas.
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const priorityBadge =
+              item.priority === 'Shoshilinch'
+                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                : item.priority === 'Muhim'
+                ? 'bg-amber-100 text-amber-800 border-amber-200'
+                : 'bg-blue-50 text-blue-800 border-blue-200';
 
-          return (
-            <div
-              key={item.id}
-              className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all flex flex-col sm:flex-row items-start justify-between gap-4"
-            >
-              <div className="space-y-2 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${priorityBadge}`}
-                  >
-                    {item.priority}
-                  </span>
-                  <span className="text-xs text-slate-600 font-semibold">
-                    {item.authorName}
-                  </span>
-                  <span className="text-xs text-slate-400 font-medium">· {item.date}</span>
+            return (
+              <div
+                key={item.id}
+                className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all flex flex-col sm:flex-row items-start justify-between gap-4"
+              >
+                <div className="space-y-2 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${priorityBadge}`}
+                    >
+                      {item.priority}
+                    </span>
+                    <span className="text-xs text-slate-600 font-semibold">
+                      {item.authorName}
+                    </span>
+                    <span className="text-xs text-slate-400 font-medium">· {item.date}</span>
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900 tracking-tight leading-snug">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                    {item.content}
+                  </p>
                 </div>
-                <h3 className="text-base font-bold text-slate-900 tracking-tight leading-snug">
-                  {item.title}
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                  {item.content}
-                </p>
-              </div>
 
-              {role === 'admin' && (
-                <button
-                  type="button"
-                  onClick={() => handleDelete(item.id)}
-                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors shrink-0"
-                  title="E’lonni o‘chirish"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          );
-        })}
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => setAnnouncementToDelete(item)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors shrink-0 cursor-pointer"
+                    title="E’lonni o‘chirish"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
 
       {isModalOpen && (
@@ -217,12 +252,44 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-800 text-white disabled:opacity-60"
               >
-                E’lonni chop etish
+                {isSaving ? 'Saqlanmoqda...' : 'E’lonni chop etish'}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {announcementToDelete && (
+        <Modal
+          isOpen={!!announcementToDelete}
+          onClose={() => setAnnouncementToDelete(null)}
+          title="E’lonni o‘chirishni tasdiqlang"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+              Haqiqatan ham <b>«{announcementToDelete.title}»</b> e’lonini o‘chirmoqchimisiz?
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setAnnouncementToDelete(null)}
+                className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? 'O‘chirilmoqda...' : 'Ha, o‘chirish'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

@@ -1,11 +1,16 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { UserAccount, UserRole, Group } from './types';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Lock, KeyRound } from 'lucide-react';
+import { UserAccount, Group } from './types';
 import { CollegeDataService } from './services/storage';
+import { apiFetch } from './services/api';
+import { updateBrowserFavicon } from './utils/favicon';
 import { LoginView } from './components/auth/LoginView';
+import { InstallPage } from './components/install/InstallPage';
 import { Navbar } from './components/layout/Navbar';
 import { Sidebar, NavTabId } from './components/layout/Sidebar';
 import { MobileNav } from './components/layout/MobileNav';
-import { ToastContainer, ToastMessage } from './components/common/Modal';
+import { OfflineBanner } from './components/common/OfflineBanner';
+import { ToastContainer, ToastMessage, Modal } from './components/common/Modal';
 
 // Views
 import { AdminDashboard } from './components/dashboard/AdminDashboard';
@@ -31,28 +36,117 @@ import { UsersView } from './components/users/UsersView';
 import { SettingsView } from './components/settings/SettingsView';
 import { MaterialsManager } from './components/materials/MaterialsManager';
 
+declare global {
+  interface Window {
+    __sytGoBack?: () => boolean;
+  }
+}
+
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
     CollegeDataService.getCurrentUser()
   );
+  const [isBooting, setIsBooting] = useState(true);
   const [currentTab, setCurrentTab] = useState<NavTabId>('dashboard');
   const [selectedGroupForDetail, setSelectedGroupForDetail] = useState<Group | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [syncVersion, setSyncVersion] = useState(0);
 
-  // Listen to storage update events
+  // Forced password change on first login
+  const [newPass, setNewPass] = useState('');
+  const [confirmNewPass, setConfirmNewPass] = useState('');
+  const [passError, setPassError] = useState('');
+  const [isUpdatingPass, setIsUpdatingPass] = useState(false);
+
+  const showToast = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5);
+    setToasts((prev) => [...prev, { id, text, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const handleDismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // Track browser route (/install vs /)
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToPath = (targetPath: string) => {
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setPathname(targetPath);
+  };
+
+  // Initial server session verification (httpOnly cookie)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiFetch<{
+          authenticated: boolean;
+          user: UserAccount;
+        }>('/api/auth/me');
+        if (!active) return;
+        if (res.authenticated && res.user) {
+          CollegeDataService.setCurrentUser(res.user);
+          setCurrentUser(res.user);
+          await CollegeDataService.syncFromServer();
+          CollegeDataService.startAutoSync();
+        }
+      } catch {
+        // Not logged in or offline
+      } finally {
+        if (active) setIsBooting(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+      CollegeDataService.stopAutoSync();
+    };
+  }, []);
+
+  // Listen to storage sync, auth expiration, and API mutation errors
   useEffect(() => {
     const handleUpdate = () => {
       const u = CollegeDataService.getCurrentUser();
-      if (!u && currentUser) {
-        setCurrentUser(null);
-      }
+      setCurrentUser(u);
+      setSyncVersion((v) => v + 1);
     };
-    window.addEventListener('syt-storage-update', handleUpdate);
-    return () => window.removeEventListener('syt-storage-update', handleUpdate);
-  }, [currentUser]);
+    const handleAuthExpired = () => {
+      CollegeDataService.setCurrentUser(null);
+      setCurrentUser(null);
+      showToast('Sessiya muddati tugadi. Qayta tizimga kiring.', 'error');
+    };
+    const handleApiError = (e: Event) => {
+      const msg = (e as CustomEvent<{ message?: string }>).detail?.message;
+      if (msg) showToast(msg, 'error');
+    };
 
-  // Dynamic canonical & OpenGraph URL resolution for search crawlers & link previews
+    window.addEventListener('syt-storage-update', handleUpdate);
+    window.addEventListener('syt-auth-expired', handleAuthExpired);
+    window.addEventListener('syt-api-error', handleApiError);
+    return () => {
+      window.removeEventListener('syt-storage-update', handleUpdate);
+      window.removeEventListener('syt-auth-expired', handleAuthExpired);
+      window.removeEventListener('syt-api-error', handleApiError);
+    };
+  }, [showToast]);
+
+  // Dynamic canonical & OpenGraph URL resolution
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const origin = window.location.origin;
@@ -66,41 +160,28 @@ export default function App() {
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.href = canonicalUrl;
+  }, [pathname]);
 
-    const upsertMeta = (attr: 'property' | 'name', key: string, content: string) => {
-      let tag = document.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
-      if (!tag) {
-        tag = document.createElement('meta');
-        tag.setAttribute(attr, key);
-        document.head.appendChild(tag);
-      }
-      tag.content = content;
-    };
-
-    upsertMeta('property', 'og:url', canonicalUrl);
-    upsertMeta('property', 'og:image', `${origin}/syt-og-card.jpg`);
-    upsertMeta('name', 'twitter:image', `${origin}/syt-og-card.jpg`);
-  }, []);
-
-  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
-    const id = 'toast-' + Date.now();
-    setToasts((prev) => [...prev, { id, text, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3500);
-  };
-
-  const handleDismissToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  // Sync dynamic browser favicon whenever college logo version changes
+  useEffect(() => {
+    if (currentUser) {
+      updateBrowserFavicon(CollegeDataService.getLogoUrl());
+    }
+  }, [currentUser, syncVersion]);
 
   const handleLoginSuccess = (user: UserAccount) => {
     setCurrentUser(user);
     setCurrentTab('dashboard');
+    navigateToPath('/');
     showToast(`Xush kelibsiz, ${user.fullName}!`, 'success');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session regardless
+    }
     CollegeDataService.setCurrentUser(null);
     setCurrentUser(null);
     setCurrentTab('dashboard');
@@ -108,55 +189,78 @@ export default function App() {
   };
 
   // Role Access Guard
-  const handleSelectTab = (tab: NavTabId) => {
-    if (!currentUser) return;
+  const handleSelectTab = useCallback(
+    (tab: NavTabId) => {
+      if (!currentUser) return;
 
-    // Check student restrictions
-    if (currentUser.role === 'student') {
-      const allowedForStudent: NavTabId[] = [
-        'dashboard',
-        'profile',
-        'group_detail',
-        'timetable',
-        'journal',
-        'grades',
-        'tests',
-        'attendance',
-        'homework',
-        'materials',
-        'dates',
-        'announcements',
-      ];
-      if (!allowedForStudent.includes(tab)) {
-        showToast('Ushbu bo‘lim faqat o‘qituvchi va ma’muriyat uchun ruxsat etilgan', 'error');
-        return;
+      if (currentUser.role === 'student') {
+        const allowedForStudent: NavTabId[] = [
+          'dashboard',
+          'profile',
+          'group_detail',
+          'timetable',
+          'journal',
+          'grades',
+          'tests',
+          'attendance',
+          'homework',
+          'materials',
+          'dates',
+          'announcements',
+        ];
+        if (!allowedForStudent.includes(tab)) {
+          showToast('Ushbu bo‘lim faqat o‘qituvchi va ma’muriyat uchun ruxsat etilgan', 'error');
+          return;
+        }
       }
-    }
 
-    // Check teacher restrictions
-    if (currentUser.role === 'teacher') {
-      const restrictedForTeacher: NavTabId[] = ['students', 'teachers', 'users', 'settings', 'reports'];
-      if (restrictedForTeacher.includes(tab)) {
-        showToast('Ushbu bo‘limga kirish faqat administrator uchun ochiq', 'error');
-        return;
+      if (currentUser.role === 'teacher') {
+        const restrictedForTeacher: NavTabId[] = [
+          'students',
+          'teachers',
+          'users',
+          'settings',
+          'reports',
+        ];
+        if (restrictedForTeacher.includes(tab)) {
+          showToast('Ushbu bo‘limga kirish faqat administrator uchun ochiq', 'error');
+          return;
+        }
       }
-    }
 
-    setCurrentTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+      setCurrentTab(tab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [currentUser, showToast]
+  );
 
-  // If not authenticated, render LoginView
-  if (!currentUser) {
-    return (
-      <>
-        <LoginView onSuccess={handleLoginSuccess} />
-        <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
-      </>
-    );
-  }
+  // Android Hardware Back Button Bridge
+  useEffect(() => {
+    window.__sytGoBack = () => {
+      if (pathname === '/install') {
+        navigateToPath('/');
+        return true;
+      }
+      if (isMobileSidebarOpen) {
+        setIsMobileSidebarOpen(false);
+        return true;
+      }
+      if (currentTab === 'group_detail') {
+        setCurrentTab(currentUser?.role === 'student' ? 'dashboard' : 'groups');
+        return true;
+      }
+      const rootTab: NavTabId = 'dashboard';
+      if (currentUser && currentTab !== rootTab) {
+        setCurrentTab(rootTab);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__sytGoBack;
+    };
+  }, [pathname, isMobileSidebarOpen, currentTab, currentUser]);
 
-  // Resolve active student entity if role is student
   const activeStudentEntity = useMemo(() => {
     if (currentUser?.role !== 'student') return undefined;
     const allStudents = CollegeDataService.getStudents();
@@ -165,11 +269,82 @@ export default function App() {
       allStudents.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase()) ||
       allStudents.find((s) => s.id === currentUser.id)
     );
-  }, [currentUser]);
+  }, [currentUser, syncVersion]);
 
+  const handleForcedPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassError('');
+    if (newPass.trim().length < 6) {
+      setPassError('Yangi parol kamida 6 ta belgidan iborat bo‘lishi kerak.');
+      return;
+    }
+    if (newPass.trim() !== confirmNewPass.trim()) {
+      setPassError('Parollar bir-biriga mos kelmadi.');
+      return;
+    }
+    setIsUpdatingPass(true);
+    try {
+      const res = await apiFetch<{ success: boolean; user: UserAccount }>(
+        '/api/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ newPassword: newPass.trim() }),
+        }
+      );
+      CollegeDataService.setCurrentUser(res.user);
+      setCurrentUser(res.user);
+      setNewPass('');
+      setConfirmNewPass('');
+      showToast('Yangi parolingiz muvaffaqiyatli saqlandi!', 'success');
+    } catch (err) {
+      setPassError(err instanceof Error ? err.message : 'Parolni yangilashda xatolik');
+    } finally {
+      setIsUpdatingPass(false);
+    }
+  };
+
+  // Public /install route (accessible without login)
+  if (pathname === '/install') {
+    return (
+      <>
+        <OfflineBanner />
+        <InstallPage onBackToLogin={() => navigateToPath('/')} />
+        <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
+      </>
+    );
+  }
+
+  if (isBooting) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6">
+        <OfflineBanner />
+        <div className="w-12 h-12 rounded-2xl border-4 border-blue-500 border-t-transparent animate-spin mb-4" />
+        <div className="text-sm font-bold text-slate-300">Tizim yuklanmoqda...</div>
+      </div>
+    );
+  }
+
+  // If not authenticated, render LoginView
+  if (!currentUser) {
+    return (
+      <>
+        <OfflineBanner />
+        <LoginView
+          onSuccess={handleLoginSuccess}
+          onOpenInstallPage={() => navigateToPath('/install')}
+        />
+        <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
+      </>
+    );
+  }
+
+  const settings = CollegeDataService.getSettings();
+  const displayCollegeName = settings.collegeName || 'Sirdaryo Yuridik Texnikumi';
+  const displayLogoUrl = CollegeDataService.getLogoUrl();
+  const allGroups = CollegeDataService.getGroups();
   const activeStudentId = activeStudentEntity?.id || currentUser.linkedEntityId;
+  const announcements = CollegeDataService.getAnnouncements();
 
-  // Render view corresponding to currentTab
   const renderCurrentView = () => {
     switch (currentTab) {
       case 'dashboard':
@@ -231,30 +406,20 @@ export default function App() {
         return (
           <HomeworkView
             role={currentUser.role}
-            currentGroupName="12-guruh"
+            currentGroupName={activeStudentEntity?.groupName || allGroups[0]?.name || 'Guruh'}
             onShowToast={showToast}
           />
         );
 
-      case 'materials': {
-        const studentObj =
-          currentUser.role === 'student'
-            ? CollegeDataService.getStudents().find(
-                (s) =>
-                  s.id === currentUser.linkedEntityId ||
-                  s.login.toLowerCase() === currentUser.login.toLowerCase()
-              )
-            : undefined;
-
+      case 'materials':
         return (
           <MaterialsManager
             role={currentUser.role}
             currentUserName={currentUser.fullName}
-            currentStudentGroupId={studentObj?.groupId}
+            currentStudentGroupId={activeStudentEntity?.groupId}
             onShowToast={showToast}
           />
         );
-      }
 
       case 'curator':
         return (
@@ -267,17 +432,10 @@ export default function App() {
         );
 
       case 'group_detail': {
-        const allGroups = CollegeDataService.getGroups();
         let targetGroup = selectedGroupForDetail;
         if (!targetGroup) {
           if (currentUser.role === 'student') {
-            const students = CollegeDataService.getStudents();
-            const stud = students.find(
-              (s) =>
-                s.id === currentUser.linkedEntityId ||
-                s.login.toLowerCase() === currentUser.login.toLowerCase()
-            );
-            targetGroup = allGroups.find((g) => g.id === stud?.groupId) || allGroups[0];
+            targetGroup = allGroups.find((g) => g.id === activeStudentEntity?.groupId) || allGroups[0];
           } else {
             targetGroup = allGroups[0];
           }
@@ -312,12 +470,7 @@ export default function App() {
         );
 
       case 'dates':
-        return (
-          <ImportantDatesCalendar
-            role={currentUser.role}
-            onShowToast={showToast}
-          />
-        );
+        return <ImportantDatesCalendar role={currentUser.role} onShowToast={showToast} />;
 
       case 'students':
         return <StudentsManager onShowToast={showToast} />;
@@ -329,9 +482,7 @@ export default function App() {
         return (
           <GroupsManager
             onShowToast={showToast}
-            onSelectGroupForJournal={(_grpId) => {
-              handleSelectTab('journal');
-            }}
+            onSelectGroupForJournal={() => handleSelectTab('journal')}
             onOpenGroupDetail={(grp) => {
               setSelectedGroupForDetail(grp);
               handleSelectTab('group_detail');
@@ -355,25 +506,32 @@ export default function App() {
         return <SettingsView onShowToast={showToast} />;
 
       default:
-        return <AdminDashboard onNavigate={handleSelectTab} />;
+        if (currentUser.role === 'admin') {
+          return <AdminDashboard onNavigate={handleSelectTab} />;
+        }
+        if (currentUser.role === 'teacher') {
+          return <TeacherDashboard currentUser={currentUser} onNavigate={handleSelectTab} />;
+        }
+        return <StudentDashboard currentUser={currentUser} onNavigate={handleSelectTab} />;
     }
   };
 
-  const announcements = CollegeDataService.getAnnouncements();
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900">
-      {/* Top Navigation */}
+      <OfflineBanner />
+
       <Navbar
         currentUser={currentUser}
         onLogout={handleLogout}
         onToggleMobileSidebar={() => setIsMobileSidebarOpen(true)}
         unreadAnnouncementsCount={announcements.length}
         onOpenAnnouncements={() => handleSelectTab('announcements')}
+        collegeName={displayCollegeName}
+        logoUrl={displayLogoUrl}
+        onOpenInstallPage={() => navigateToPath('/install')}
       />
 
       <div className="flex-1 flex w-full">
-        {/* Left Sidebar */}
         <Sidebar
           role={currentUser.role}
           currentTab={currentTab}
@@ -381,15 +539,18 @@ export default function App() {
           onSelectTab={handleSelectTab}
           isOpenMobile={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          collegeName={displayCollegeName}
+          logoUrl={displayLogoUrl}
         />
 
-        {/* Main Content Area */}
-        <main className="flex-1 p-2.5 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-28 lg:pb-8 main-content-area min-w-0 overflow-x-hidden">
+        <main
+          key={`${currentTab}-${syncVersion}`}
+          className="flex-1 p-2.5 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-28 lg:pb-8 main-content-area min-w-0 overflow-x-hidden"
+        >
           {renderCurrentView()}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
       <MobileNav
         role={currentUser.role}
         currentTab={currentTab}
@@ -397,7 +558,69 @@ export default function App() {
         onOpenSidebar={() => setIsMobileSidebarOpen(true)}
       />
 
-      {/* Toasts */}
+      {/* Forced First-Login Password Change Modal */}
+      {currentUser.mustChangePassword && (
+        <Modal
+          isOpen={true}
+          onClose={() => {}}
+          title="Xavfsizlik: Vaqtinchalik parolni almashtirish majburiy"
+        >
+          <form onSubmit={handleForcedPasswordSubmit} className="space-y-4 text-xs">
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5">
+              <KeyRound className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                Siz tizimga vaqtinchalik parol bilan birinchi marta kirdingiz. Xavfsizlik talabiga ko‘ra
+                o‘zingizning doimiy maxfiy parolingizni o‘rnating (kamida 6 ta belgi).
+              </p>
+            </div>
+            {passError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                {passError}
+              </div>
+            )}
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Yangi parol</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPass}
+                  onChange={(e) => setNewPass(e.target.value)}
+                  placeholder="Kamida 6 ta belgi..."
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-medium"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Yangi parolni tasdiqlang</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmNewPass}
+                  onChange={(e) => setConfirmNewPass(e.target.value)}
+                  placeholder="Parolni qayta kiriting..."
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-medium"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button
+                type="submit"
+                disabled={isUpdatingPass}
+                className="px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-black cursor-pointer disabled:opacity-60"
+              >
+                {isUpdatingPass ? 'Saqlanmoqda...' : 'Parolni saqlash va davom etish'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </div>
   );

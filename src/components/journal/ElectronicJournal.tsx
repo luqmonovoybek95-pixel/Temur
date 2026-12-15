@@ -63,8 +63,8 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   );
 
   // Active filters
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('grp-12');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('subj-it');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(groups[0]?.id || '');
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(subjects[0]?.id || '');
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().slice(0, 10)
   );
@@ -82,12 +82,20 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   // Reload on updates
   useEffect(() => {
     const handleStorage = () => {
-      setGroups(CollegeDataService.getGroups());
-      setSubjects(CollegeDataService.getSubjects());
+      const nextGroups = CollegeDataService.getGroups();
+      const nextSubjects = CollegeDataService.getSubjects();
+      setGroups(nextGroups);
+      setSubjects(nextSubjects);
       setStudents(CollegeDataService.getStudents());
       setGrades(CollegeDataService.getGrades());
       setAttendance(CollegeDataService.getAttendance());
       setTopics(CollegeDataService.getTopics());
+      setSelectedGroupId((prev) =>
+        prev && nextGroups.some((g) => g.id === prev) ? prev : nextGroups[0]?.id || ''
+      );
+      setSelectedSubjectId((prev) =>
+        prev && nextSubjects.some((s) => s.id === prev) ? prev : nextSubjects[0]?.id || ''
+      );
     };
     window.addEventListener('syt-storage-update', handleStorage);
     return () => window.removeEventListener('syt-storage-update', handleStorage);
@@ -164,66 +172,77 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   };
 
   // Handle Mark Attendance for a student
-  const handleMarkAttendance = (student: Student, status: AttendanceStatus) => {
+  const handleMarkAttendance = async (student: Student, status: AttendanceStatus) => {
     if (role === 'student') return;
+    const actor = CollegeDataService.getCurrentUser();
 
     const record: AttendanceRecord = {
       id: `att-${student.id}-${selectedDate}-${selectedPair}`,
       studentId: student.id,
       studentName: student.fullName,
       groupId: selectedGroupId,
-      groupName: activeGroup?.name || '12-guruh',
+      groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: role === 'teacher' ? 't-2' : 'admin',
-      teacherName: currentTeacherName || 'O‘qituvchi',
+      teacherId: actor?.linkedEntityId || actor?.id || role,
+      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
       date: selectedDate,
       pairNumber: selectedPair,
       status,
       updatedAt: new Date().toISOString(),
     };
 
-    CollegeDataService.saveAttendance(record);
-    setAttendance(CollegeDataService.getAttendance());
-    setIsSavedRecently(true);
-    setTimeout(() => setIsSavedRecently(false), 2000);
+    try {
+      await CollegeDataService.saveAttendance(record);
+      setAttendance(CollegeDataService.getAttendance());
+      setIsSavedRecently(true);
+      setTimeout(() => setIsSavedRecently(false), 2000);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Davomatni saqlashda xatolik', 'error');
+    }
   };
 
   // Batch "Barchasi keldi"
-  const handleMarkAllPresent = () => {
-    if (role === 'student') return;
+  const handleMarkAllPresent = async () => {
+    if (role === 'student' || groupStudents.length === 0) return;
+    const actor = CollegeDataService.getCurrentUser();
 
     const records: AttendanceRecord[] = groupStudents.map((student) => ({
       id: `att-${student.id}-${selectedDate}-${selectedPair}`,
       studentId: student.id,
       studentName: student.fullName,
       groupId: selectedGroupId,
-      groupName: activeGroup?.name || '12-guruh',
+      groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: role === 'teacher' ? 't-2' : 'admin',
-      teacherName: currentTeacherName || 'O‘qituvchi',
+      teacherId: actor?.linkedEntityId || actor?.id || role,
+      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
       date: selectedDate,
       pairNumber: selectedPair,
       status: 'Keldi',
       updatedAt: new Date().toISOString(),
     }));
 
-    CollegeDataService.batchSaveAttendance(records);
-    setAttendance(CollegeDataService.getAttendance());
-    setIsSavedRecently(true);
-    setTimeout(() => setIsSavedRecently(false), 2000);
-    onShowToast(`Barcha ${groupStudents.length} ta o‘quvchiga "Keldi" belgilandi`, 'success');
+    try {
+      await CollegeDataService.batchSaveAttendance(records);
+      setAttendance(CollegeDataService.getAttendance());
+      setIsSavedRecently(true);
+      setTimeout(() => setIsSavedRecently(false), 2000);
+      onShowToast(`Barcha ${groupStudents.length} ta o‘quvchiga "Keldi" belgilandi va saqlandi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Davomatni saqlashda xatolik', 'error');
+    }
   };
 
   // Handle Grade Change for today's lesson
-  const handleSetGrade = (student: Student, gradeVal: number | null) => {
+  const handleSetGrade = async (student: Student, gradeVal: number | null) => {
     if (role === 'student') return;
     if (role === 'admin') {
       onShowToast('Qat’iy qoida: Administrator baho qo‘ya olmaydi va tahrirlay olmaydi. Bahoni faqat o‘qituvchi qo‘yadi.', 'error');
       return;
     }
 
+    const actor = CollegeDataService.getCurrentUser();
     const existingGrade = grades.find(
       (g) =>
         g.studentId === student.id &&
@@ -233,9 +252,13 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
     if (gradeVal === null) {
       if (existingGrade) {
-        CollegeDataService.deleteGrade(existingGrade.id);
-        setGrades(CollegeDataService.getGrades());
-        onShowToast('Baho o‘chirildi', 'info');
+        try {
+          await CollegeDataService.deleteGrade(existingGrade.id);
+          setGrades(CollegeDataService.getGrades());
+          onShowToast('Baho o‘chirildi', 'info');
+        } catch (err) {
+          onShowToast(err instanceof Error ? err.message : 'Bahoni o‘chirishda xatolik', 'error');
+        }
       }
       return;
     }
@@ -245,37 +268,42 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
       studentId: student.id,
       studentName: student.fullName,
       groupId: selectedGroupId,
-      groupName: activeGroup?.name || '12-guruh',
+      groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: role === 'teacher' ? 't-2' : 'admin',
-      teacherName: currentTeacherName || 'O‘qituvchi',
+      teacherId: actor?.linkedEntityId || actor?.id || 'teacher',
+      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
       date: selectedDate,
       gradeValue: gradeVal,
       type: 'Joriy',
       updatedAt: new Date().toISOString(),
     };
 
-    CollegeDataService.saveGrade(newGrade);
-    setGrades(CollegeDataService.getGrades());
-    setIsSavedRecently(true);
-    setTimeout(() => setIsSavedRecently(false), 2000);
-    onShowToast(`${student.fullName.split(' ')[0]}ga ${gradeVal} ball qo‘yildi`, 'success');
+    try {
+      await CollegeDataService.saveGrade(newGrade);
+      setGrades(CollegeDataService.getGrades());
+      setIsSavedRecently(true);
+      setTimeout(() => setIsSavedRecently(false), 2000);
+      onShowToast(`${student.fullName.split(' ')[0]}ga ${gradeVal} ball saqlandi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Bahoni saqlashda xatolik', 'error');
+    }
   };
 
   // Save lesson topic & homework
-  const handleSaveTopicAndHomework = (e: React.FormEvent) => {
+  const handleSaveTopicAndHomework = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentTopic.trim()) {
       onShowToast('Iltimos, bugungi dars mavzusini kiriting', 'error');
       return;
     }
 
+    const actor = CollegeDataService.getCurrentUser();
     const topicRecord: JournalLessonTopic = {
       id: `top-${selectedGroupId}-${selectedSubjectId}-${selectedDate}-${selectedPair}`,
       groupId: selectedGroupId,
       subjectId: selectedSubjectId,
-      teacherId: role === 'teacher' ? 't-2' : 'admin',
+      teacherId: actor?.linkedEntityId || actor?.id || role,
       date: selectedDate,
       pairNumber: selectedPair,
       topic: currentTopic.trim(),
@@ -283,29 +311,33 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
       deadline: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     };
 
-    CollegeDataService.saveTopic(topicRecord);
-    setTopics(CollegeDataService.getTopics());
+    try {
+      await CollegeDataService.saveTopic(topicRecord);
+      setTopics(CollegeDataService.getTopics());
 
-    if (currentHomework.trim()) {
-      CollegeDataService.saveHomework({
-        id: `hw-${Date.now()}`,
-        groupId: selectedGroupId,
-        groupName: activeGroup?.name || '12-guruh',
-        subjectId: selectedSubjectId,
-        subjectName: activeSubject?.name || 'Fan',
-        teacherId: role === 'teacher' ? 't-2' : 'admin',
-        teacherName: currentTeacherName || 'O‘qituvchi',
-        dateAssigned: selectedDate,
-        dueDate: topicRecord.deadline || selectedDate,
-        topic: currentTopic.trim(),
-        description: currentHomework.trim(),
-        status: 'Faol',
-      });
+      if (currentHomework.trim()) {
+        await CollegeDataService.saveHomework({
+          id: `hw-${Date.now()}`,
+          groupId: selectedGroupId,
+          groupName: activeGroup?.name || '',
+          subjectId: selectedSubjectId,
+          subjectName: activeSubject?.name || 'Fan',
+          teacherId: actor?.linkedEntityId || actor?.id || role,
+          teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
+          dateAssigned: selectedDate,
+          dueDate: topicRecord.deadline || selectedDate,
+          topic: currentTopic.trim(),
+          description: currentHomework.trim(),
+          status: 'Faol',
+        });
+      }
+
+      setIsSavedRecently(true);
+      setTimeout(() => setIsSavedRecently(false), 2000);
+      onShowToast('Dars mavzusi va uyga vazifa serverda saqlandi', 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Mavzuni saqlashda xatolik', 'error');
     }
-
-    setIsSavedRecently(true);
-    setTimeout(() => setIsSavedRecently(false), 2000);
-    onShowToast('Dars mavzusi va uyga vazifa muvaffaqiyatli saqlandi', 'success');
   };
 
   // Export Journal to CSV
@@ -1149,7 +1181,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
                 Jurnal ma’lumotlarini saqlash
               </div>
               <div className="text-xs text-slate-500">
-                Baholar, davomat va dars mavzusi kiritilganidan so‘ng ma’lumotlar bazasiga to‘liq saqlash
+                Baholar, davomat va dars mavzusi server bazasida avtomatik saqlanadi
               </div>
             </div>
           </div>
@@ -1157,11 +1189,16 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
             <button
               type="button"
-              onClick={() => {
-                setGrades(CollegeDataService.getGrades());
-                setAttendance(CollegeDataService.getAttendance());
-                setTopics(CollegeDataService.getTopics());
-                onShowToast('Jurnal ma’lumotlari qayta yangilandi', 'info');
+              onClick={async () => {
+                try {
+                  await CollegeDataService.syncFromServer();
+                  setGrades(CollegeDataService.getGrades());
+                  setAttendance(CollegeDataService.getAttendance());
+                  setTopics(CollegeDataService.getTopics());
+                  onShowToast('Jurnal ma’lumotlari serverdan yangilandi', 'info');
+                } catch (err) {
+                  onShowToast(err instanceof Error ? err.message : 'Yangilashda xatolik', 'error');
+                }
               }}
               className="px-4 py-2.5 rounded-xl font-bold text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer transition-colors"
             >
@@ -1170,18 +1207,23 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setIsSavedRecently(true);
-                setTimeout(() => setIsSavedRecently(false), 2500);
-                onShowToast(
-                  `«${activeGroup?.name}» guruhi va «${activeSubject?.name}» fani bo‘yicha jurnal ma’lumotlari bazaga muvaffaqiyatli saqlandi!`,
-                  'success'
-                );
+              onClick={async () => {
+                try {
+                  await CollegeDataService.syncFromServer();
+                  setIsSavedRecently(true);
+                  setTimeout(() => setIsSavedRecently(false), 2500);
+                  onShowToast(
+                    `«${activeGroup?.name}» guruhi va «${activeSubject?.name}» fani bo‘yicha jurnal server bilan tasdiqlandi!`,
+                    'success'
+                  );
+                } catch (err) {
+                  onShowToast(err instanceof Error ? err.message : 'Server bilan sinxronlashda xatolik', 'error');
+                }
               }}
               className="w-full sm:w-auto px-6 py-2.5 rounded-xl font-black text-xs sm:text-sm text-white bg-blue-900 hover:bg-blue-800 shadow-md shadow-blue-900/20 active:scale-95 flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>Jurnalni saqlash</span>
+              <span>Jurnalni tasdiqlash</span>
             </button>
           </div>
         </div>
