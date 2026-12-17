@@ -11,6 +11,8 @@ import {
   ShowToastFn,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getTashkentDateOffset } from '../../utils/date';
+import { getTeacherAssignedScope } from '../../utils/teacherScope';
 import {
   Check,
   Printer,
@@ -34,21 +36,28 @@ import {
 
 interface ElectronicJournalProps {
   role: UserRole;
+  currentTeacherId?: string;
   currentTeacherName?: string;
   currentStudentId?: string;
+  currentStudentGroupId?: string;
   onShowToast: ShowToastFn;
 }
 
 export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   role,
+  currentTeacherId,
   currentTeacherName,
   currentStudentId,
+  currentStudentGroupId,
   onShowToast,
 }) => {
-  const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
-  const [subjects, setSubjects] = useState<Subject[]>(() =>
+  const [allGroups, setAllGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
+  const [allSubjects, setAllSubjects] = useState<Subject[]>(() =>
     CollegeDataService.getSubjects()
   );
+  const [teachers, setTeachers] = useState(() => CollegeDataService.getTeachers());
+  const [timetable, setTimetable] = useState(() => CollegeDataService.getTimetable());
+  const [settings, setSettings] = useState(() => CollegeDataService.getSettings());
   const [students, setStudents] = useState<Student[]>(() =>
     CollegeDataService.getStudents()
   );
@@ -62,13 +71,39 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
     CollegeDataService.getTopics()
   );
 
+  const actor = CollegeDataService.getCurrentUser();
+  const teacherScope = useMemo(() => {
+    if (role !== 'teacher') {
+      return { assignedGroups: allGroups, assignedSubjects: allSubjects };
+    }
+    return getTeacherAssignedScope({
+      groups: allGroups,
+      subjects: allSubjects,
+      teachers,
+      timetable,
+      currentUser: actor,
+      currentTeacherId,
+      currentTeacherName,
+    });
+  }, [role, allGroups, allSubjects, teachers, timetable, actor, currentTeacherId, currentTeacherName]);
+
+  const groups = role === 'teacher' ? teacherScope.assignedGroups : allGroups;
+  const subjects = role === 'teacher' ? teacherScope.assignedSubjects : allSubjects;
+
+  const lessonSlots = settings.lessonSlots?.length
+    ? settings.lessonSlots
+    : [
+        { pairNumber: 1, pairRoman: 'I', timeLabel: '08:30-09:50' },
+        { pairNumber: 2, pairRoman: 'II', timeLabel: '10:00-11:20' },
+        { pairNumber: 3, pairRoman: 'III', timeLabel: '11:40-13:00' },
+        { pairNumber: 4, pairRoman: 'IV', timeLabel: '13:10-14:30' },
+      ];
+
   // Active filters
   const [selectedGroupId, setSelectedGroupId] = useState<string>(groups[0]?.id || '');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(subjects[0]?.id || '');
-  const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toISOString().slice(0, 10)
-  );
-  const [selectedPair, setSelectedPair] = useState<number>(2);
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTashkentToday());
+  const [selectedPair, setSelectedPair] = useState<number>(lessonSlots[0]?.pairNumber || 1);
   const [studentSearch, setStudentSearch] = useState<string>('');
 
   // Lesson topic inputs
@@ -79,23 +114,31 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   // Display mode for mobile/desktop: 'cards' is primary default on phones
   const [displayMode, setDisplayMode] = useState<'cards' | 'table'>('cards');
 
+  // Keep selected filters aligned with role-scoped lists
+  useEffect(() => {
+    setSelectedGroupId((prev) =>
+      prev && groups.some((g) => g.id === prev) ? prev : groups[0]?.id || ''
+    );
+  }, [groups]);
+
+  useEffect(() => {
+    setSelectedSubjectId((prev) =>
+      prev && subjects.some((s) => s.id === prev) ? prev : subjects[0]?.id || ''
+    );
+  }, [subjects]);
+
   // Reload on updates
   useEffect(() => {
     const handleStorage = () => {
-      const nextGroups = CollegeDataService.getGroups();
-      const nextSubjects = CollegeDataService.getSubjects();
-      setGroups(nextGroups);
-      setSubjects(nextSubjects);
+      setAllGroups(CollegeDataService.getGroups());
+      setAllSubjects(CollegeDataService.getSubjects());
+      setTeachers(CollegeDataService.getTeachers());
+      setTimetable(CollegeDataService.getTimetable());
+      setSettings(CollegeDataService.getSettings());
       setStudents(CollegeDataService.getStudents());
       setGrades(CollegeDataService.getGrades());
       setAttendance(CollegeDataService.getAttendance());
       setTopics(CollegeDataService.getTopics());
-      setSelectedGroupId((prev) =>
-        prev && nextGroups.some((g) => g.id === prev) ? prev : nextGroups[0]?.id || ''
-      );
-      setSelectedSubjectId((prev) =>
-        prev && nextSubjects.some((s) => s.id === prev) ? prev : nextSubjects[0]?.id || ''
-      );
     };
     window.addEventListener('syt-storage-update', handleStorage);
     return () => window.removeEventListener('syt-storage-update', handleStorage);
@@ -121,20 +164,25 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
   // Auto-align selected group with student's own group
   useEffect(() => {
-    if (role === 'student' && currentStudentId) {
+    if (role === 'student') {
       const myStudent = students.find(
         (s) =>
           s.id === currentStudentId ||
-          s.login.toLowerCase() === currentStudentId.toLowerCase()
+          (currentStudentId && s.login?.toLowerCase() === currentStudentId.toLowerCase())
       );
-      if (myStudent && myStudent.groupId && myStudent.groupId !== selectedGroupId) {
-        setSelectedGroupId(myStudent.groupId);
+      const targetGroupId = currentStudentGroupId || myStudent?.groupId || '';
+      if (targetGroupId && targetGroupId !== selectedGroupId) {
+        setSelectedGroupId(targetGroupId);
       }
     }
-  }, [role, currentStudentId, students, selectedGroupId]);
+  }, [role, currentStudentId, currentStudentGroupId, students, selectedGroupId]);
 
   const activeGroup = groups.find((g) => g.id === selectedGroupId) || groups[0];
   const activeSubject = subjects.find((s) => s.id === selectedSubjectId) || subjects[0];
+  const resolvedActorId =
+    teacherScope.teacherEntity?.id || actor?.linkedEntityId || currentTeacherId || actor?.id || '';
+  const resolvedActorName =
+    teacherScope.teacherEntity?.fullName || currentTeacherName || actor?.fullName || '';
 
   // 44. O‘QUVCHILARNING MAXFIYLIGI VA ELEKTRON JURNAL
   // O‘quvchi faqat va faqat o‘z qatori va o‘z baholarini ko‘ra oladi, boshqalar umuman ko‘rinmaydi
@@ -174,18 +222,21 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   // Handle Mark Attendance for a student
   const handleMarkAttendance = async (student: Student, status: AttendanceStatus) => {
     if (role === 'student') return;
-    const actor = CollegeDataService.getCurrentUser();
+    if (!selectedGroupId || !selectedSubjectId) {
+      onShowToast('Avval guruh va fanni tanlang', 'error');
+      return;
+    }
 
     const record: AttendanceRecord = {
-      id: `att-${student.id}-${selectedDate}-${selectedPair}`,
+      id: `att_${student.id}_${selectedDate}_${selectedSubjectId}_${selectedPair}`,
       studentId: student.id,
       studentName: student.fullName,
       groupId: selectedGroupId,
       groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: actor?.linkedEntityId || actor?.id || role,
-      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
+      teacherId: resolvedActorId,
+      teacherName: resolvedActorName,
       date: selectedDate,
       pairNumber: selectedPair,
       status,
@@ -205,18 +256,21 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   // Batch "Barchasi keldi"
   const handleMarkAllPresent = async () => {
     if (role === 'student' || groupStudents.length === 0) return;
-    const actor = CollegeDataService.getCurrentUser();
+    if (!selectedGroupId || !selectedSubjectId) {
+      onShowToast('Avval guruh va fanni tanlang', 'error');
+      return;
+    }
 
     const records: AttendanceRecord[] = groupStudents.map((student) => ({
-      id: `att-${student.id}-${selectedDate}-${selectedPair}`,
+      id: `att_${student.id}_${selectedDate}_${selectedSubjectId}_${selectedPair}`,
       studentId: student.id,
       studentName: student.fullName,
       groupId: selectedGroupId,
       groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: actor?.linkedEntityId || actor?.id || role,
-      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
+      teacherId: resolvedActorId,
+      teacherName: resolvedActorName,
       date: selectedDate,
       pairNumber: selectedPair,
       status: 'Keldi',
@@ -242,7 +296,6 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
       return;
     }
 
-    const actor = CollegeDataService.getCurrentUser();
     const existingGrade = grades.find(
       (g) =>
         g.studentId === student.id &&
@@ -271,8 +324,8 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
       groupName: activeGroup?.name || '',
       subjectId: selectedSubjectId,
       subjectName: activeSubject?.name || 'Fan',
-      teacherId: actor?.linkedEntityId || actor?.id || 'teacher',
-      teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
+      teacherId: resolvedActorId,
+      teacherName: resolvedActorName,
       date: selectedDate,
       gradeValue: gradeVal,
       type: 'Joriy',
@@ -293,22 +346,25 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
   // Save lesson topic & homework
   const handleSaveTopicAndHomework = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedGroupId || !selectedSubjectId) {
+      onShowToast('Avval guruh va fanni tanlang', 'error');
+      return;
+    }
     if (!currentTopic.trim()) {
       onShowToast('Iltimos, bugungi dars mavzusini kiriting', 'error');
       return;
     }
 
-    const actor = CollegeDataService.getCurrentUser();
     const topicRecord: JournalLessonTopic = {
       id: `top-${selectedGroupId}-${selectedSubjectId}-${selectedDate}-${selectedPair}`,
       groupId: selectedGroupId,
       subjectId: selectedSubjectId,
-      teacherId: actor?.linkedEntityId || actor?.id || role,
+      teacherId: resolvedActorId,
       date: selectedDate,
       pairNumber: selectedPair,
       topic: currentTopic.trim(),
       homework: currentHomework.trim(),
-      deadline: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      deadline: getTashkentDateOffset(5),
     };
 
     try {
@@ -317,13 +373,13 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
       if (currentHomework.trim()) {
         await CollegeDataService.saveHomework({
-          id: `hw-${Date.now()}`,
+          id: `hw-${topicRecord.id}`,
           groupId: selectedGroupId,
           groupName: activeGroup?.name || '',
           subjectId: selectedSubjectId,
           subjectName: activeSubject?.name || 'Fan',
-          teacherId: actor?.linkedEntityId || actor?.id || role,
-          teacherName: currentTeacherName || actor?.fullName || 'O‘qituvchi',
+          teacherId: resolvedActorId,
+          teacherName: resolvedActorName,
           dateAssigned: selectedDate,
           dueDate: topicRecord.deadline || selectedDate,
           topic: currentTopic.trim(),
@@ -364,7 +420,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
       rows.push([
         String(idx + 1),
         student.fullName,
-        activeGroup?.name || '12-guruh',
+        activeGroup?.name || '',
         activeSubject?.name || 'Fan',
         selectedDate,
         att ? att.status : 'Belgilanmagan',
@@ -468,6 +524,16 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
           </div>
         </div>
 
+        {/* Teacher scope notice if no group/subject assigned */}
+        {role === 'teacher' && (groups.length === 0 || subjects.length === 0) && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Sizga hali biriktirilgan guruh yoki fan mavjud emas. Administratorga murojaat qiling.
+            </span>
+          </div>
+        )}
+
         {/* Filters Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div>
@@ -476,7 +542,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
             </label>
             {role === 'student' ? (
               <div className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800">
-                {activeGroup?.name || '12-guruh'} (Sizning guruhingiz)
+                {activeGroup?.name ? `${activeGroup.name} (Sizning guruhingiz)` : 'Guruh biriktirilmagan'}
               </div>
             ) : (
               <select
@@ -484,6 +550,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
                 onChange={(e) => setSelectedGroupId(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
+                {groups.length === 0 && <option value="">Biriktirilgan guruh yo‘q</option>}
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} — {g.specialty}
@@ -502,6 +569,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
               onChange={(e) => setSelectedSubjectId(e.target.value)}
               className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
+              {subjects.length === 0 && <option value="">Biriktirilgan fan yo‘q</option>}
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -531,10 +599,11 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
               onChange={(e) => setSelectedPair(Number(e.target.value))}
               className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
-              <option value={1}>I-juftlik (08:30-09:50)</option>
-              <option value={2}>II-juftlik (10:00-11:20)</option>
-              <option value={3}>III-juftlik (11:40-13:00)</option>
-              <option value={4}>IV-juftlik (13:10-14:30)</option>
+              {lessonSlots.map((slot) => (
+                <option key={slot.pairNumber} value={slot.pairNumber}>
+                  {slot.pairRoman}-juftlik ({slot.timeLabel})
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -671,7 +740,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
                   <div className="text-right shrink-0">
                     <div className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 font-extrabold text-[11px]">
-                      GPA: {student.averageGrade}
+                      GPA: {student.averageGrade > 0 ? student.averageGrade : '—'}
                     </div>
                   </div>
                 </div>
@@ -1158,7 +1227,7 @@ export const ElectronicJournal: React.FC<ElectronicJournalProps> = ({
 
                     <td className="py-2.5 px-4 text-center font-extrabold text-slate-800">
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800">
-                        {student.averageGrade}
+                        {student.averageGrade > 0 ? student.averageGrade : '—'}
                       </span>
                     </td>
                   </tr>

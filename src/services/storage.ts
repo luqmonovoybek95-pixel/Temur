@@ -97,11 +97,36 @@ function writeTempCache(data: SyncStore): void {
   }
 }
 
+function normalizeStore(raw: Partial<SyncStore> | null | undefined): SyncStore {
+  const base = emptyStore();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    texnikumId: raw.texnikumId || DEFAULT_TEXNIKUM_ID,
+    settings: raw.settings || base.settings,
+    groups: Array.isArray(raw.groups) ? raw.groups : [],
+    teachers: Array.isArray(raw.teachers) ? raw.teachers : [],
+    subjects: Array.isArray(raw.subjects) ? raw.subjects : [],
+    students: Array.isArray(raw.students) ? raw.students : [],
+    timetable: Array.isArray(raw.timetable) ? raw.timetable : [],
+    grades: Array.isArray(raw.grades) ? raw.grades : [],
+    attendance: Array.isArray(raw.attendance) ? raw.attendance : [],
+    homeworks: Array.isArray(raw.homeworks) ? raw.homeworks : [],
+    announcements: Array.isArray(raw.announcements) ? raw.announcements : [],
+    topics: Array.isArray(raw.topics) ? raw.topics : [],
+    auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : [],
+    materials: Array.isArray(raw.materials) ? raw.materials : [],
+    importantDates: Array.isArray(raw.importantDates) ? raw.importantDates : [],
+    tests: Array.isArray(raw.tests) ? raw.tests : [],
+    testResults: Array.isArray(raw.testResults) ? raw.testResults : [],
+    users: Array.isArray(raw.users) ? raw.users : [],
+  };
+}
+
 function readTempCache(): SyncStore | null {
   try {
     const raw = localStorage.getItem(`${CACHE_PREFIX}${DEFAULT_TEXNIKUM_ID}`);
     if (!raw) return null;
-    return JSON.parse(raw) as SyncStore;
+    return normalizeStore(JSON.parse(raw) as Partial<SyncStore>);
   } catch {
     return null;
   }
@@ -166,10 +191,10 @@ export class CollegeDataService {
       data: Omit<SyncStore, 'texnikumId'>;
     }>('/api/sync');
 
-    memoryStore = {
+    memoryStore = normalizeStore({
       texnikumId: res.texnikumId || DEFAULT_TEXNIKUM_ID,
       ...res.data,
-    };
+    });
     writeTempCache(memoryStore);
     emitUpdate();
   }
@@ -299,7 +324,7 @@ export class CollegeDataService {
           studentName: student.fullName,
           groupId: student.groupId,
           groupName: student.groupName,
-          phone: student.phone,
+          phone: student.phone || '—',
           consecutiveCount: maxStreak,
           dates: Array.from(new Set(streakDates)),
         });
@@ -378,11 +403,7 @@ export class CollegeDataService {
         method: 'POST',
         body: JSON.stringify(group),
       });
-      const idx = memoryStore.groups.findIndex((g) => g.id === res.data.id);
-      if (idx >= 0) memoryStore.groups[idx] = res.data;
-      else memoryStore.groups.push(res.data);
-      writeTempCache(memoryStore);
-      emitUpdate();
+      await this.syncFromServer();
       return res.data;
     } catch (err) {
       emitMutationError(err);
@@ -390,12 +411,34 @@ export class CollegeDataService {
     }
   }
 
-  static async deleteGroup(groupId: string): Promise<void> {
+  static async deleteGroup(groupId: string, moveToGroupId?: string): Promise<void> {
     try {
-      await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
-      memoryStore.groups = memoryStore.groups.filter((g) => g.id !== groupId);
-      writeTempCache(memoryStore);
-      emitUpdate();
+      const query = moveToGroupId
+        ? `?moveToGroupId=${encodeURIComponent(moveToGroupId)}`
+        : '';
+      await apiFetch(`/api/groups/${encodeURIComponent(groupId)}${query}`, {
+        method: 'DELETE',
+      });
+      await this.syncFromServer();
+    } catch (err) {
+      emitMutationError(err);
+      throw err;
+    }
+  }
+
+  static async createRosterAccount(
+    kind: 'student' | 'teacher',
+    id: string
+  ): Promise<GeneratedCredential> {
+    try {
+      const res = await apiFetch<{
+        success: boolean;
+        generatedCredential: GeneratedCredential;
+      }>(`/api/${kind}s/${encodeURIComponent(id)}/account`, {
+        method: 'POST',
+      });
+      await this.syncFromServer();
+      return res.generatedCredential;
     } catch (err) {
       emitMutationError(err);
       throw err;
@@ -424,9 +467,7 @@ export class CollegeDataService {
   static async deleteTeacher(teacherId: string): Promise<void> {
     try {
       await apiFetch(`/api/teachers/${encodeURIComponent(teacherId)}`, { method: 'DELETE' });
-      memoryStore.teachers = memoryStore.teachers.filter((t) => t.id !== teacherId);
-      writeTempCache(memoryStore);
-      emitUpdate();
+      await this.syncFromServer();
     } catch (err) {
       emitMutationError(err);
       throw err;
@@ -511,9 +552,7 @@ export class CollegeDataService {
   static async deleteStudent(studentId: string): Promise<void> {
     try {
       await apiFetch(`/api/students/${encodeURIComponent(studentId)}`, { method: 'DELETE' });
-      memoryStore.students = memoryStore.students.filter((s) => s.id !== studentId);
-      writeTempCache(memoryStore);
-      emitUpdate();
+      await this.syncFromServer();
     } catch (err) {
       emitMutationError(err);
       throw err;
@@ -566,9 +605,7 @@ export class CollegeDataService {
   static async deleteUser(userId: string): Promise<void> {
     try {
       await apiFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
-      memoryStore.users = memoryStore.users.filter((u) => u.id !== userId);
-      writeTempCache(memoryStore);
-      emitUpdate();
+      await this.syncFromServer();
     } catch (err) {
       emitMutationError(err);
       throw err;

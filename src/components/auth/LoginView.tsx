@@ -7,9 +7,6 @@ import {
   BookOpen,
   Shield,
   GraduationCap,
-  Smartphone,
-  Download,
-  Share,
   AlertTriangle,
   RefreshCw,
   KeyRound,
@@ -19,19 +16,13 @@ import { CollegeDataService } from '../../services/storage';
 import { apiFetch } from '../../services/api';
 import { SytLogo } from '../common/SytLogo';
 import { ThemeAndFontControls } from '../common/ThemeAndFontControls';
-import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { updateBrowserFavicon } from '../../utils/favicon';
 
 interface LoginViewProps {
   onSuccess: (user: UserAccount) => void;
-  onOpenInstallPage: () => void;
 }
 
-const ANDROID_APK_URL =
-  'https://github.com/luqmonovoybek95-pixel/Temur/releases/latest/download/texnikum.apk';
-
-export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenInstallPage }) => {
-  const { isIOS } = usePWAInstall();
+export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -167,35 +158,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenInstallPa
           <p className="mt-4 text-base text-slate-300 leading-relaxed">
             O‘quv jarayonini boshqarish, dars jadvallari, elektron jurnal va davomat tizimi.
           </p>
-
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            {isIOS ? (
-              <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-xs font-bold">
-                <Share className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>iPhone: Safari &gt; Ulashish &gt; Bosh ekranga qo‘shish</span>
-              </div>
-            ) : (
-              <a
-                href={ANDROID_APK_URL}
-                download="texnikum.apk"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-lg shadow-emerald-500/20 transition-all"
-              >
-                <Download className="w-4 h-4" />
-                <span>Android ilovani yuklab olish</span>
-              </a>
-            )}
-
-            <button
-              type="button"
-              onClick={onOpenInstallPage}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold transition-all cursor-pointer"
-            >
-              <Smartphone className="w-4 h-4 text-amber-400" />
-              <span>O‘rnatish yo‘riqnomasi</span>
-            </button>
-          </div>
         </div>
 
         {/* Footer info */}
@@ -418,39 +380,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenInstallPa
             </>
           )}
 
-          {/* Device-specific Mobile App Download / iPhone Safari Instruction */}
-          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 text-center space-y-3">
-            {isIOS ? (
-              <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-200 text-xs space-y-1.5 text-left">
-                <div className="font-black flex items-center gap-1.5">
-                  <Share className="w-4 h-4 text-blue-700 dark:text-blue-300 shrink-0" />
-                  <span>iPhone’da ilova sifatida o‘rnatish:</span>
-                </div>
-                <p className="font-bold text-blue-900 dark:text-blue-100">
-                  Safari &gt; Ulashish &gt; Bosh ekranga qo‘shish
-                </p>
-              </div>
-            ) : (
-              <a
-                href={ANDROID_APK_URL}
-                download="texnikum.apk"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-black flex items-center justify-center gap-2 transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                <span>Android ilovani yuklab olish</span>
-              </a>
-            )}
-
-            <button
-              type="button"
-              onClick={onOpenInstallPage}
-              className="text-xs font-bold text-blue-800 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              Batafsil o‘rnatish qo‘llanmasi →
-            </button>
-
+          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 text-center">
             <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-normal">
               Platforma httpOnly sessiya va scrypt shifrlash standarti bilan himoyalangan. Foydalanuvchi hisoblari faqat ma’muriyat tomonidan beriladi.
             </p>

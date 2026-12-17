@@ -178,6 +178,22 @@ export async function updateSessionFlag(sessionId: string, mustChangePassword: b
   await db.collection('sessions').doc(sessionId).set({ mustChangePassword }, { merge: true });
 }
 
+export async function deleteSessionsByUserIds(userIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  const db = getDb();
+  for (const uid of uniqueIds) {
+    const snap = await db.collection('sessions').where('userId', '==', uid).get();
+    if (!snap.empty) {
+      for (let i = 0; i < snap.docs.length; i += 400) {
+        const batch = db.batch();
+        snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+  }
+}
+
 // Login lockout (5 consecutive failed attempts -> 15 min block)
 function attemptDocId(texnikumId: string, login: string): string {
   return crypto

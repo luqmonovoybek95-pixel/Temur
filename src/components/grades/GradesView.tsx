@@ -2,24 +2,56 @@ import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { GradeRecord, Group, Subject, Student, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
+import { getTeacherAssignedScope } from '../../utils/teacherScope';
 import { Plus, Download, Printer, TrendingUp, Star } from 'lucide-react';
 import { Modal } from '../common/Modal';
 
 interface GradesViewProps {
   role: UserRole;
   currentStudentId?: string;
+  currentTeacherId?: string;
+  currentTeacherName?: string;
   onShowToast: ShowToastFn;
 }
 
 export const GradesView: React.FC<GradesViewProps> = ({
   role,
   currentStudentId,
+  currentTeacherId,
+  currentTeacherName,
   onShowToast,
 }) => {
   const [grades, setGrades] = useState<GradeRecord[]>(() => CollegeDataService.getGrades());
   const [students, setStudents] = useState<Student[]>(() => CollegeDataService.getStudents());
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
+  const [teachers, setTeachers] = useState(() => CollegeDataService.getTeachers());
+  const [timetable, setTimetable] = useState(() => CollegeDataService.getTimetable());
+
+  const actor = CollegeDataService.getCurrentUser();
+  const teacherScope = useMemo(() => {
+    if (role !== 'teacher') {
+      return { assignedGroups: groups, assignedSubjects: subjects };
+    }
+    return getTeacherAssignedScope({
+      groups,
+      subjects,
+      teachers,
+      timetable,
+      currentUser: actor,
+      currentTeacherId,
+      currentTeacherName,
+    });
+  }, [role, groups, subjects, teachers, timetable, actor, currentTeacherId, currentTeacherName]);
+
+  const assignableStudents = useMemo(() => {
+    if (role !== 'teacher') return students;
+    const gIds = new Set(teacherScope.assignedGroups.map((g) => g.id));
+    return students.filter((s) => gIds.has(s.groupId));
+  }, [role, students, teacherScope.assignedGroups]);
+
+  const assignableSubjects = role === 'teacher' ? teacherScope.assignedSubjects : subjects;
 
   // Filters
   const [filterGroup, setFilterGroup] = useState<string>('all');
@@ -38,14 +70,28 @@ export const GradesView: React.FC<GradesViewProps> = ({
     date: string;
     note: string;
   }>({
-    studentId: students[0]?.id || '',
-    subjectId: subjects[0]?.id || '',
+    studentId: assignableStudents[0]?.id || '',
+    subjectId: assignableSubjects[0]?.id || '',
     gradeValue: 5,
     type: 'Joriy',
-    date: new Date().toISOString().slice(0, 10),
+    date: getTashkentToday(),
     note: '',
   });
   const canEditGrades = role === 'teacher';
+
+  React.useEffect(() => {
+    setNewGrade((prev) => ({
+      ...prev,
+      studentId:
+        prev.studentId && assignableStudents.some((s) => s.id === prev.studentId)
+          ? prev.studentId
+          : assignableStudents[0]?.id || '',
+      subjectId:
+        prev.subjectId && assignableSubjects.some((s) => s.id === prev.subjectId)
+          ? prev.subjectId
+          : assignableSubjects[0]?.id || '',
+    }));
+  }, [assignableStudents, assignableSubjects]);
 
   React.useEffect(() => {
     const handleUpdate = () => {
@@ -53,6 +99,8 @@ export const GradesView: React.FC<GradesViewProps> = ({
       setGroups(CollegeDataService.getGroups());
       setStudents(CollegeDataService.getStudents());
       setSubjects(CollegeDataService.getSubjects());
+      setTeachers(CollegeDataService.getTeachers());
+      setTimetable(CollegeDataService.getTimetable());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
@@ -88,11 +136,18 @@ export const GradesView: React.FC<GradesViewProps> = ({
   const handleCreateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEditGrades || isSaving) return;
-    const st = students.find((s) => s.id === newGrade.studentId);
-    const sb = subjects.find((s) => s.id === newGrade.subjectId);
-    if (!st || !sb) return;
+    const st = assignableStudents.find((s) => s.id === newGrade.studentId);
+    const sb = assignableSubjects.find((s) => s.id === newGrade.subjectId);
+    if (!st || !sb) {
+      onShowToast('Sizga biriktirilgan o‘quvchi va fanni tanlang', 'error');
+      return;
+    }
 
-    const actor = CollegeDataService.getCurrentUser();
+    const resolvedTeacherId =
+      teacherScope.teacherEntity?.id || actor?.linkedEntityId || currentTeacherId || actor?.id || '';
+    const resolvedTeacherName =
+      teacherScope.teacherEntity?.fullName || currentTeacherName || actor?.fullName || '';
+
     const record: GradeRecord = {
       id: `grd-${Date.now()}`,
       studentId: st.id,
@@ -101,8 +156,8 @@ export const GradesView: React.FC<GradesViewProps> = ({
       groupName: st.groupName,
       subjectId: sb.id,
       subjectName: sb.name,
-      teacherId: actor?.linkedEntityId || actor?.id || 'teacher',
-      teacherName: actor?.fullName || 'O‘qituvchi',
+      teacherId: resolvedTeacherId,
+      teacherName: resolvedTeacherName,
       date: newGrade.date,
       gradeValue: Number(newGrade.gradeValue),
       type: newGrade.type,
@@ -159,7 +214,7 @@ export const GradesView: React.FC<GradesViewProps> = ({
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Baholar');
-    XLSX.writeFile(wb, `baholar-hisoboti-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `baholar-hisoboti-${getTashkentToday()}.xlsx`);
     onShowToast('Baholar hisoboti Excel formatida yuklandi', 'success');
   };
 
@@ -430,7 +485,8 @@ export const GradesView: React.FC<GradesViewProps> = ({
                 onChange={(e) => setNewGrade({ ...newGrade, studentId: e.target.value })}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
               >
-                {students.map((s) => (
+                {assignableStudents.length === 0 && <option value="">Biriktirilgan o‘quvchi yo‘q</option>}
+                {assignableStudents.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.fullName} ({s.groupName})
                   </option>
@@ -447,7 +503,8 @@ export const GradesView: React.FC<GradesViewProps> = ({
                 onChange={(e) => setNewGrade({ ...newGrade, subjectId: e.target.value })}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
               >
-                {subjects.map((sb) => (
+                {assignableSubjects.length === 0 && <option value="">Biriktirilgan fan yo‘q</option>}
+                {assignableSubjects.map((sb) => (
                   <option key={sb.id} value={sb.id}>
                     {sb.name}
                   </option>

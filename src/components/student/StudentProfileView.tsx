@@ -37,29 +37,31 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   const homeworks = CollegeDataService.getHomeworks();
   const announcements = CollegeDataService.getAnnouncements();
 
-  // Find linked student entity
+  // Find linked student entity (strictly no fallback to other students)
   const student =
     students.find((s) => s.id === currentUser.linkedEntityId) ||
-    students.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase()) ||
-    students[0];
+    students.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase());
 
   const group = groups.find((g) => g.id === student?.groupId);
 
   const studentGrades = useMemo(() => {
-    return grades.filter((g) => g.studentId === student?.id);
+    return student ? grades.filter((g) => g.studentId === student.id) : [];
   }, [grades, student]);
 
   const studentAttendance = useMemo(() => {
-    return attendance.filter((a) => a.studentId === student?.id);
+    return student ? attendance.filter((a) => a.studentId === student.id) : [];
   }, [attendance, student]);
 
   const groupHomeworks = useMemo(() => {
-    return homeworks.filter((h) => h.groupId === student?.groupId);
+    return student?.groupId ? homeworks.filter((h) => h.groupId === student.groupId) : [];
   }, [homeworks, student]);
 
   const personalAnnouncements = useMemo(() => {
     return announcements.filter(
-      (a) => a.targetRole === 'All' || a.targetRole === 'Student' || a.targetGroupId === student?.groupId
+      (a) =>
+        a.targetRole === 'All' ||
+        a.targetRole === 'Student' ||
+        (student?.groupId && a.targetGroupId === student.groupId)
     );
   }, [announcements, student]);
 
@@ -68,7 +70,17 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   const presentCount = studentAttendance.filter((a) => a.status === 'Keldi').length;
   const excusedCount = studentAttendance.filter((a) => a.status === 'Sababli').length;
   const absentCount = studentAttendance.filter((a) => a.status === 'Kelmadi').length;
-  const attRate = totalLessons > 0 ? Math.round((presentCount / totalLessons) * 100) : student?.attendancePercent || 96;
+  const attRateDisplay =
+    totalLessons > 0
+      ? `${Math.round(((presentCount + excusedCount) / totalLessons) * 100)}%`
+      : '—';
+
+  const avgGradeDisplay =
+    studentGrades.length > 0
+      ? (studentGrades.reduce((sum, g) => sum + g.gradeValue, 0) / studentGrades.length).toFixed(1)
+      : student && student.averageGrade > 0
+      ? student.averageGrade.toFixed(1)
+      : '—';
 
   // Grades breakdown by subject
   const gradesBySubject = useMemo(() => {
@@ -85,6 +97,23 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     group.curatorName !== 'Sinf kuratori hali tayinlanmagan' &&
     !group.curatorName.includes('tayinlanmagan');
 
+  if (!student) {
+    return (
+      <div className="bg-white p-8 rounded-3xl border border-amber-200 shadow-xs text-center space-y-3 max-w-xl mx-auto mt-6">
+        <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto font-black text-xl">
+          !
+        </div>
+        <h2 className="text-lg font-black text-slate-900">
+          O‘quvchi profili biriktirilmagan
+        </h2>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Sizning hisobingiz (<b className="font-mono">{currentUser.login}</b>) hali birorta o‘quvchi yozuviga yoki guruhga biriktirilmagan.
+          Iltimos, texnikum administratoriga murojaat qiling.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Profile Hero Header */}
@@ -92,7 +121,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-tr from-amber-400 to-amber-200 text-slate-950 font-black text-2xl flex items-center justify-center shrink-0 shadow-lg shadow-amber-400/20 border-2 border-white/20">
-              {student?.fullName.slice(0, 2).toUpperCase() || 'ST'}
+              {student.fullName.slice(0, 2).toUpperCase()}
             </div>
 
             <div>
@@ -101,23 +130,23 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                   O‘quvchi profili
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-[10px]">
-                  {student?.status || 'Faol'}
+                  {student.status || 'Faol'}
                 </span>
               </div>
 
               <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                {student?.fullName || currentUser.fullName}
+                {student.fullName || currentUser.fullName}
               </h1>
 
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
                 <span>Login: <b className="font-mono text-amber-300">{currentUser.login}</b></span>
-                {student?.phone && (
+                {student.phone && (
                   <span className="flex items-center gap-1">
                     <Phone className="w-3.5 h-3.5 text-slate-400" />
                     <span>{student.phone}</span>
                   </span>
                 )}
-                {student?.email && (
+                {student.email && (
                   <span className="flex items-center gap-1">
                     <Mail className="w-3.5 h-3.5 text-slate-400" />
                     <span>{student.email}</span>
@@ -133,7 +162,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                 Umumiy o‘zlashtirish
               </span>
               <span className="text-2xl sm:text-3xl font-black text-amber-400">
-                {student?.averageGrade || 4.8} / 5.0
+                {avgGradeDisplay === '—' ? '—' : `${avgGradeDisplay} / 5.0`}
               </span>
             </div>
             {onOpenTimetable && (
@@ -153,7 +182,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             <Shield className="w-4 h-4 text-emerald-400" />
             <span>Ma’lumotlar himoyalangan: Baho, davomat va shaxsiy yozuvlar faqat ma’muriyat tomonidan o‘zgartirilishi mumkin.</span>
           </div>
-          <span className="text-[11px] text-slate-500">ID: {student?.id}</span>
+          <span className="text-[11px] text-slate-500">ID: {student.id}</span>
         </div>
       </div>
 
@@ -171,13 +200,13 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
               O‘quv guruhi
             </span>
             <div className="text-lg font-black text-slate-900">
-              {group?.name || student?.groupName || '12-guruh'}
+              {group?.name || student.groupName || 'Guruh biriktirilmagan'}
             </div>
             <div className="text-xs text-slate-600 font-medium">
-              Mutaxassislik: <b>{group?.specialty || 'Kompyuter tarmoqlari va IT'}</b>
+              Mutaxassislik: <b>{group?.specialty || 'Biriktirilmagan'}</b>
             </div>
             <div className="text-xs text-slate-500">
-              Bosqich: <b>{group?.courseYear || 1}-kurs</b> · {group?.academicYear || '2026-2027'} o‘quv yili
+              Bosqich: <b>{group?.courseYear ? `${group.courseYear}-kurs` : '—'}</b> · {group?.academicYear || '—'} o‘quv yili
             </div>
           </div>
 
@@ -246,8 +275,10 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">O‘rtacha baho</span>
             <Award className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{student?.averageGrade || 4.8}</div>
-          <div className="text-[10px] text-emerald-600 font-semibold mt-1">A’lo natija</div>
+          <div className="text-2xl font-black text-slate-900">{avgGradeDisplay}</div>
+          <div className="text-[10px] text-emerald-600 font-semibold mt-1">
+            {studentGrades.length > 0 ? `${studentGrades.length} ta baho asosida` : 'Baholar kutilmoqda'}
+          </div>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -255,7 +286,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Davomat ko‘rsatkichi</span>
             <CheckSquare className="w-4 h-4 text-blue-700" />
           </div>
-          <div className="text-2xl font-black text-blue-900">{attRate}%</div>
+          <div className="text-2xl font-black text-blue-900">{attRateDisplay}</div>
           <div className="text-[10px] text-slate-500 font-semibold mt-1">{presentCount} ta darsda qatnashgan</div>
         </div>
 

@@ -4,13 +4,15 @@ import {
   Subject,
   Group,
   TimetableLesson,
+  UserAccount,
   GeneratedCredential,
   ShowToastFn,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import { CredentialPrintModal } from '../common/CredentialPrintModal';
-import { Plus, Search, Calendar, Edit2, Trash2, KeyRound } from 'lucide-react';
+import { Plus, Search, Calendar, Edit2, Trash2, KeyRound, UserPlus } from 'lucide-react';
 
 interface TeachersManagerProps {
   onShowToast: ShowToastFn;
@@ -20,6 +22,7 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
   const [teachers, setTeachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
+  const [users, setUsers] = useState<UserAccount[]>(() => CollegeDataService.getUsers());
   const [timetable, setTimetable] = useState<TimetableLesson[]>(() =>
     CollegeDataService.getTimetable()
   );
@@ -39,7 +42,9 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
     phone: '',
     email: '',
     degree: 'O‘qituvchi',
+    subjectIds: [],
     subjectNames: [],
+    groupIds: [],
     groupNames: [],
     status: 'Faol',
   });
@@ -49,11 +54,20 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
       setTeachers(CollegeDataService.getTeachers());
       setGroups(CollegeDataService.getGroups());
       setSubjects(CollegeDataService.getSubjects());
+      setUsers(CollegeDataService.getUsers());
       setTimetable(CollegeDataService.getTimetable());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
+
+  const findLinkedUser = (t: Teacher) =>
+    users.find(
+      (u) =>
+        u.linkedEntityId === t.id ||
+        u.id === `usr-${t.id}` ||
+        (t.login && (u.login || '').toLowerCase() === t.login.toLowerCase())
+    );
 
   const filteredTeachers = useMemo(() => {
     return teachers.filter((t) => {
@@ -61,7 +75,7 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
         const q = searchQuery.toLowerCase();
         return (
           t.fullName.toLowerCase().includes(q) ||
-          t.login.toLowerCase().includes(q) ||
+          (t.login || '').toLowerCase().includes(q) ||
           t.subjectNames.some((s) => s.toLowerCase().includes(q))
         );
       }
@@ -78,7 +92,9 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
       phone: '+998 ',
       email: '',
       degree: 'O‘qituvchi',
+      subjectIds: subjects[0]?.id ? [subjects[0].id] : [],
       subjectNames: subjects[0]?.name ? [subjects[0].name] : [],
+      groupIds: groups[0]?.id ? [groups[0].id] : [],
       groupNames: groups[0]?.name ? [groups[0].name] : [],
       status: 'Faol',
     });
@@ -88,7 +104,27 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
   const openEditModal = (t: Teacher) => {
     setEditingTeacher(t);
     setTeacherPassword('');
-    setFormData(t);
+    const matchedSubjIds = Array.from(
+      new Set([
+        ...(t.subjectIds || []),
+        ...subjects
+          .filter((s) => (t.subjectNames || []).includes(s.name))
+          .map((s) => s.id),
+      ])
+    );
+    const matchedGroupIds = Array.from(
+      new Set([
+        ...(t.groupIds || []),
+        ...groups
+          .filter((g) => (t.groupNames || []).includes(g.name))
+          .map((g) => g.id),
+      ])
+    );
+    setFormData({
+      ...t,
+      subjectIds: matchedSubjIds,
+      groupIds: matchedGroupIds,
+    });
     setIsModalOpen(true);
   };
 
@@ -99,34 +135,68 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
       return;
     }
 
+    const cleanLogin = formData.login.trim().toLowerCase();
+    const allUsers = CollegeDataService.getUsers();
+    const allStudents = CollegeDataService.getStudents();
+    const allTeachers = CollegeDataService.getTeachers();
+    const isLoginTaken =
+      allTeachers.some(
+        (t) => (t.login || '').toLowerCase() === cleanLogin && (!editingTeacher || t.id !== editingTeacher.id)
+      ) ||
+      allStudents.some((s) => (s.login || '').toLowerCase() === cleanLogin) ||
+      allUsers.some(
+        (u) =>
+          (u.login || '').toLowerCase() === cleanLogin &&
+          (!editingTeacher || (u.linkedEntityId !== editingTeacher.id && u.id !== `usr-${editingTeacher.id}`))
+      );
+
+    if (isLoginTaken) {
+      onShowToast(`"${cleanLogin}" logini tizimda allaqachon band qilingan!`, 'error');
+      return;
+    }
+
+    const selectedSubjIds = formData.subjectIds || [];
+    const resolvedSubjNames =
+      selectedSubjIds.length > 0
+        ? subjects.filter((s) => selectedSubjIds.includes(s.id)).map((s) => s.name)
+        : formData.subjectNames || [];
+
+    const selectedGrpIds = formData.groupIds || [];
+    const resolvedGrpNames =
+      selectedGrpIds.length > 0
+        ? groups.filter((g) => selectedGrpIds.includes(g.id)).map((g) => g.name)
+        : formData.groupNames || [];
+
     setIsSaving(true);
     try {
       const payload: Teacher & { password?: string } = editingTeacher
         ? {
             ...editingTeacher,
             fullName: formData.fullName.trim(),
-            login: formData.login.trim().toLowerCase(),
+            login: cleanLogin,
             phone: formData.phone?.trim() || '—',
-            email: formData.email?.trim() || `${formData.login.trim().toLowerCase()}@syt.uz`,
+            email: formData.email?.trim() || `${cleanLogin}@syt.uz`,
             degree: formData.degree || 'O‘qituvchi',
-            subjectNames: formData.subjectNames || [],
-            groupNames: formData.groupNames || [],
+            subjectIds: selectedSubjIds,
+            subjectNames: resolvedSubjNames,
+            groupIds: selectedGrpIds,
+            groupNames: resolvedGrpNames,
             status: (formData.status as Teacher['status']) || 'Faol',
             ...(teacherPassword.trim() ? { password: teacherPassword.trim() } : {}),
           }
         : {
             id: `t-${Date.now()}`,
             fullName: formData.fullName.trim(),
-            login: formData.login.trim().toLowerCase(),
+            login: cleanLogin,
             phone: formData.phone?.trim() || '—',
-            email: formData.email?.trim() || `${formData.login.trim().toLowerCase()}@syt.uz`,
+            email: formData.email?.trim() || `${cleanLogin}@syt.uz`,
             degree: formData.degree || 'O‘qituvchi',
-            subjectIds: [],
-            subjectNames: formData.subjectNames || [],
-            groupIds: [],
-            groupNames: formData.groupNames || [],
+            subjectIds: selectedSubjIds,
+            subjectNames: resolvedSubjNames,
+            groupIds: selectedGrpIds,
+            groupNames: resolvedGrpNames,
             status: (formData.status as Teacher['status']) || 'Faol',
-            createdAt: new Date().toISOString().slice(0, 10),
+            createdAt: getTashkentToday(),
             ...(teacherPassword.trim() ? { password: teacherPassword.trim() } : {}),
           };
 
@@ -150,16 +220,27 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
   };
 
   const handleResetPassword = async (t: Teacher) => {
+    const linkedUser = findLinkedUser(t);
+    if (!linkedUser) {
+      onShowToast('Ushbu o‘qituvchi uchun tizim hisobi topilmadi', 'error');
+      return;
+    }
     try {
-      const users = CollegeDataService.getUsers();
-      const linkedUser = users.find(
-        (u) => u.linkedEntityId === t.id || u.login.toLowerCase() === t.login.toLowerCase()
-      );
-      const cred = await CollegeDataService.resetUserPassword(linkedUser?.id || `usr-${t.id}`);
+      const cred = await CollegeDataService.resetUserPassword(linkedUser.id);
       setCredentialsToPrint([cred]);
       onShowToast(`"${t.fullName}" uchun yangi parol yaratildi`, 'success');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Parolni yangilashda xatolik', 'error');
+    }
+  };
+
+  const handleCreateAccount = async (t: Teacher) => {
+    try {
+      const cred = await CollegeDataService.createRosterAccount('teacher', t.id);
+      setCredentialsToPrint([cred]);
+      onShowToast(`"${t.fullName}" uchun tizim hisobi ochildi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Hisob ochishda xatolik', 'error');
     }
   };
 
@@ -258,14 +339,26 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                 <span>{t.phone}</span>
 
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleResetPassword(t)}
-                    className="p-1.5 rounded-lg text-slate-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
-                    title="Yangi parol berish"
-                  >
-                    <KeyRound className="w-4 h-4" />
-                  </button>
+                  {findLinkedUser(t) ? (
+                    <button
+                      type="button"
+                      onClick={() => handleResetPassword(t)}
+                      className="p-1.5 rounded-lg text-slate-600 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                      title="Yangi parol berish"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleCreateAccount(t)}
+                      className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      title="Hisob ochish"
+                    >
+                      <UserPlus className="w-3 h-3" />
+                      <span>Hisob ochish</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setViewingTeacher(t)}
@@ -351,14 +444,26 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleResetPassword(t)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
-                        title="Yangi vaqtinchalik parol yaratish"
-                      >
-                        <KeyRound className="w-4 h-4" />
-                      </button>
+                      {findLinkedUser(t) ? (
+                        <button
+                          type="button"
+                          onClick={() => handleResetPassword(t)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                          title="Yangi vaqtinchalik parol yaratish"
+                        >
+                          <KeyRound className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleCreateAccount(t)}
+                          className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Tizim hisobi ochish"
+                        >
+                          <UserPlus className="w-3 h-3" />
+                          <span>Hisob ochish</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setViewingTeacher(t)}
@@ -555,24 +660,89 @@ export const TeachersManager: React.FC<TeachersManagerProps> = ({ onShowToast })
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Dars beradigan fanlari
+              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Biriktirilgan fanlar ({(formData.subjectIds || []).length} ta tanlangan)
               </label>
-              <input
-                type="text"
-                value={formData.subjectNames?.join(', ')}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    subjectNames: e.target.value
-                      .split(',')
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="Chet tili, Rus tili"
-                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
-              />
+              {subjects.length === 0 ? (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
+                  Avval &ldquo;Fanlar ro‘yxati&rdquo; bo‘limidan fan qo‘shing.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  {subjects.map((subj) => {
+                    const checked = (formData.subjectIds || []).includes(subj.id);
+                    return (
+                      <label
+                        key={subj.id}
+                        className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const prevIds = formData.subjectIds || [];
+                            const nextIds = e.target.checked
+                              ? Array.from(new Set([...prevIds, subj.id]))
+                              : prevIds.filter((id) => id !== subj.id);
+                            setFormData({
+                              ...formData,
+                              subjectIds: nextIds,
+                              subjectNames: subjects
+                                .filter((s) => nextIds.includes(s.id))
+                                .map((s) => s.name),
+                            });
+                          }}
+                          className="rounded border-slate-300 text-blue-900"
+                        />
+                        <span className="font-semibold text-slate-800 truncate">{subj.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Biriktirilgan guruhlar ({(formData.groupIds || []).length} ta tanlangan)
+              </label>
+              {groups.length === 0 ? (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
+                  Avval &ldquo;Guruhlar&rdquo; bo‘limidan guruh qo‘shing.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-32 overflow-y-auto p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  {groups.map((grp) => {
+                    const checked = (formData.groupIds || []).includes(grp.id);
+                    return (
+                      <label
+                        key={grp.id}
+                        className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const prevIds = formData.groupIds || [];
+                            const nextIds = e.target.checked
+                              ? Array.from(new Set([...prevIds, grp.id]))
+                              : prevIds.filter((id) => id !== grp.id);
+                            setFormData({
+                              ...formData,
+                              groupIds: nextIds,
+                              groupNames: groups
+                                .filter((g) => nextIds.includes(g.id))
+                                .map((g) => g.name),
+                            });
+                          }}
+                          className="rounded border-slate-300 text-blue-900"
+                        />
+                        <span className="font-semibold text-slate-800 truncate">{grp.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">

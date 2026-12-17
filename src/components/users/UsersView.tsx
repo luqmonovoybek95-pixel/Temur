@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserAccount, UserRole, GeneratedCredential, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import { CredentialPrintModal } from '../common/CredentialPrintModal';
 import { Plus, Search, KeyRound, Trash2 } from 'lucide-react';
@@ -48,17 +49,27 @@ export const UsersView: React.FC<UsersViewProps> = ({ onShowToast }) => {
       return;
     }
 
+    const cleanLogin = formData.login.trim().toLowerCase();
+    const isDuplicate =
+      CollegeDataService.getUsers().some((u) => (u.login || '').toLowerCase() === cleanLogin) ||
+      CollegeDataService.getStudents().some((s) => (s.login || '').toLowerCase() === cleanLogin) ||
+      CollegeDataService.getTeachers().some((t) => (t.login || '').toLowerCase() === cleanLogin);
+    if (isDuplicate) {
+      onShowToast(`"${cleanLogin}" logini tizimda allaqachon mavjud!`, 'error');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const res = await CollegeDataService.saveUser({
         id: `usr-${Date.now()}`,
-        login: formData.login.trim().toLowerCase(),
+        login: cleanLogin,
         password: formData.password?.trim() || undefined,
         fullName: formData.fullName.trim(),
         role: (formData.role as UserRole) || 'teacher',
         phone: formData.phone?.trim() || '—',
         isActive: formData.isActive ?? true,
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: getTashkentToday(),
       });
 
       setUsers(CollegeDataService.getUsers());

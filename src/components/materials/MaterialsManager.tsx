@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { GroupMaterial, Group, Subject, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import {
   BookOpen,
@@ -28,6 +29,7 @@ import {
 interface MaterialsManagerProps {
   role: UserRole;
   currentUserName: string;
+  currentTeacherId?: string;
   currentStudentGroupId?: string;
   onShowToast: ShowToastFn;
 }
@@ -202,8 +204,8 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
               ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
               : `${Math.max(1, Math.round(file.size / 1024))} KB`,
           fileData: base64Data,
-          author: currentUserName || 'O‘qituvchi',
-          uploadDate: new Date().toISOString().slice(0, 10),
+          author: currentUserName || CollegeDataService.getCurrentUser()?.fullName || '',
+          uploadDate: getTashkentToday(),
         };
 
         await CollegeDataService.saveMaterial(newMaterial);
@@ -283,14 +285,14 @@ export const MaterialsManager: React.FC<MaterialsManagerProps> = ({
   // Filtered materials
   const filteredMaterials = useMemo(() => {
     return materials.filter((m) => {
-      // If student role, restrict to student's group or all
-      if (role === 'student' && currentStudentGroupId) {
-        if (m.groupId !== 'all' && m.groupId !== currentStudentGroupId) {
+      // If student role, restrict to student's group or school-wide ('all')
+      if (role === 'student') {
+        if (m.groupId !== 'all' && (!currentStudentGroupId || m.groupId !== currentStudentGroupId)) {
           return false;
         }
       }
 
-      if (selectedGroupFilter !== 'all' && m.groupId !== selectedGroupFilter) {
+      if (role !== 'student' && selectedGroupFilter !== 'all' && m.groupId !== selectedGroupFilter) {
         return false;
       }
 

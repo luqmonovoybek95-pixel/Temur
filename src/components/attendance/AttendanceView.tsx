@@ -2,17 +2,23 @@ import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { AttendanceRecord, Group, Subject, UserRole, AttendanceStatus, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
+import { getTeacherAssignedScope } from '../../utils/teacherScope';
 import { Download, Printer, UserCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface AttendanceViewProps {
   role: UserRole;
   currentStudentId?: string;
+  currentTeacherId?: string;
+  currentTeacherName?: string;
   onShowToast: ShowToastFn;
 }
 
 export const AttendanceView: React.FC<AttendanceViewProps> = ({
   role,
   currentStudentId,
+  currentTeacherId,
+  currentTeacherName,
   onShowToast,
 }) => {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() =>
@@ -20,6 +26,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   );
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
+  const [teachers, setTeachers] = useState(() => CollegeDataService.getTeachers());
+  const [timetable, setTimetable] = useState(() => CollegeDataService.getTimetable());
 
   // Filters
   const [filterGroup, setFilterGroup] = useState<string>('all');
@@ -33,10 +41,35 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       setAttendance(CollegeDataService.getAttendance());
       setGroups(CollegeDataService.getGroups());
       setSubjects(CollegeDataService.getSubjects());
+      setTeachers(CollegeDataService.getTeachers());
+      setTimetable(CollegeDataService.getTimetable());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
+
+  const actor = CollegeDataService.getCurrentUser();
+  const teacherScope = useMemo(() => {
+    if (role !== 'teacher') return null;
+    return getTeacherAssignedScope({
+      groups,
+      subjects,
+      teachers,
+      timetable,
+      currentUser: actor,
+      currentTeacherId,
+      currentTeacherName,
+    });
+  }, [role, groups, subjects, teachers, timetable, actor, currentTeacherId, currentTeacherName]);
+
+  const canEditRecord = (rec: AttendanceRecord): boolean => {
+    if (role === 'student') return false;
+    if (role === 'admin') return true;
+    if (!teacherScope) return false;
+    const gAllowed = teacherScope.assignedGroups.some((g) => g.id === rec.groupId);
+    const sAllowed = !rec.subjectId || teacherScope.assignedSubjects.some((s) => s.id === rec.subjectId);
+    return gAllowed && sAllowed;
+  };
 
   const filteredList = useMemo(() => {
     return attendance.filter((a) => {
@@ -64,14 +97,25 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const presentCount = filteredList.filter((a) => a.status === 'Keldi').length;
   const excusedCount = filteredList.filter((a) => a.status === 'Sababli').length;
   const absentCount = filteredList.filter((a) => a.status === 'Kelmadi').length;
-  const rate = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 100;
+  const rateDisplay =
+    totalCount > 0 ? `${Math.round(((presentCount + excusedCount) / totalCount) * 100)}%` : '—';
 
   const cycleStatus = async (record: AttendanceRecord) => {
-    if (role === 'student') return;
+    if (!canEditRecord(record)) return;
     const states: AttendanceStatus[] = ['Keldi', 'Sababli', 'Kelmadi'];
     const nextIdx = (states.indexOf(record.status) + 1) % states.length;
     const nextStatus = states[nextIdx];
-    const updated = { ...record, status: nextStatus, updatedAt: new Date().toISOString() };
+    const resolvedTeacherId =
+      teacherScope?.teacherEntity?.id || actor?.linkedEntityId || currentTeacherId || actor?.id || record.teacherId;
+    const resolvedTeacherName =
+      teacherScope?.teacherEntity?.fullName || currentTeacherName || actor?.fullName || record.teacherName;
+    const updated: AttendanceRecord = {
+      ...record,
+      status: nextStatus,
+      teacherId: resolvedTeacherId,
+      teacherName: resolvedTeacherName,
+      updatedAt: new Date().toISOString(),
+    };
     try {
       await CollegeDataService.saveAttendance(updated);
       setAttendance(CollegeDataService.getAttendance());
@@ -105,7 +149,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Davomat');
-    XLSX.writeFile(wb, `davomat-hisoboti-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `davomat-hisoboti-${getTashkentToday()}.xlsx`);
     onShowToast('Davomat hisoboti Excel formatida yuklandi', 'success');
   };
 
@@ -139,7 +183,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             <span className="text-[11px] font-bold uppercase tracking-wider">Davomat foizi</span>
             <UserCheck className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{rate}%</div>
+          <div className="text-2xl font-black text-slate-900">{rateDisplay}</div>
           <div className="text-[10px] text-emerald-600 font-semibold mt-1">O‘rtacha ko‘rsatkich</div>
         </div>
 
@@ -272,7 +316,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   <span>
                     {rec.date} ({rec.pairNumber}-juftlik)
                   </span>
-                  {role !== 'student' && (
+                  {canEditRecord(rec) && (
                     <button
                       type="button"
                       onClick={() => cycleStatus(rec)}
@@ -332,13 +376,15 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       <td className="py-3 px-3 text-slate-600 font-medium">{rec.teacherName}</td>
                       {role !== 'student' && (
                         <td className="py-3 px-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => cycleStatus(rec)}
-                            className="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
-                          >
-                            O‘zgartirish
-                          </button>
+                          {canEditRecord(rec) && (
+                            <button
+                              type="button"
+                              onClick={() => cycleStatus(rec)}
+                              className="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
+                            >
+                              O‘zgartirish
+                            </button>
+                          )}
                         </td>
                       )}
                     </tr>

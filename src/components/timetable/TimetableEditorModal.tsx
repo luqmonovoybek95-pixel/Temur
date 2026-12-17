@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { TimetableLesson, Weekday, Teacher, Subject, Group, ShowToastFn } from '../../types';
+import { CollegeDataService } from '../../services/storage';
 import { Modal } from '../common/Modal';
 import {
   AlertCircle,
@@ -40,16 +41,33 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
   allLessons,
   onShowToast,
 }) => {
+  const timePairs = useMemo<{ num: number; roman: string; time: string }[]>(() => {
+    const slots = CollegeDataService.getSettings().lessonSlots;
+    if (slots && slots.length > 0) {
+      return slots.map((s) => ({
+        num: s.pairNumber,
+        roman: s.pairRoman,
+        time: s.timeLabel,
+      }));
+    }
+    return [
+      { num: 1, roman: 'I', time: '08:30-09:50' },
+      { num: 2, roman: 'II', time: '10:00-11:20' },
+      { num: 3, roman: 'III', time: '11:40-13:00' },
+      { num: 4, roman: 'IV', time: '13:10-14:30' },
+    ];
+  }, [isOpen]);
+
   const [formData, setFormData] = useState<TimetableLesson>({
     id: '',
-    groupId: groups[0]?.id || 'grp-12',
-    groupName: groups[0]?.name || '12-guruh',
+    groupId: groups[0]?.id || '',
+    groupName: groups[0]?.name || '',
     academicYear: '2026-2027',
     semester: 1,
     day: 'Dushanba',
-    pairNumber: 1,
-    pairRoman: 'I',
-    time: '08:30-09:50',
+    pairNumber: timePairs[0]?.num || 1,
+    pairRoman: timePairs[0]?.roman || 'I',
+    time: timePairs[0]?.time || '08:30-09:50',
     subjectId: '',
     subjectName: '',
     teacherId: '',
@@ -76,20 +94,21 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
         setFormData(initialLesson);
         setInitialSnapshot(JSON.stringify(initialLesson));
       } else {
-        const defaultGroup = groups[0] || { id: 'grp-12', name: '12-guruh' };
+        const defaultGroup = groups[0] || { id: '', name: '' };
         const defaultSubject = subjects[0] || { id: '', name: '' };
         const defaultTeacher = teachers[0] || { id: '', fullName: '' };
+        const firstSlot = timePairs[0] || { num: 1, roman: 'I', time: '08:30-09:50' };
 
         const defaultData: TimetableLesson = {
           id: 'tt-' + Date.now(),
           groupId: defaultGroup.id,
           groupName: defaultGroup.name,
-          academicYear: '2026-2027',
-          semester: 1,
+          academicYear: CollegeDataService.getSettings().academicYear || '2026-2027',
+          semester: CollegeDataService.getSettings().currentSemester || 1,
           day: 'Dushanba',
-          pairNumber: 1,
-          pairRoman: 'I',
-          time: '08:30-09:50',
+          pairNumber: firstSlot.num,
+          pairRoman: firstSlot.roman,
+          time: firstSlot.time,
           subjectId: defaultSubject.id || '',
           subjectName: defaultSubject.name || '',
           teacherId: defaultTeacher.id || '',
@@ -110,47 +129,58 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
       setShowDeleteConfirm(false);
       setIsSaving(false);
     }
-  }, [initialLesson, isOpen, groups, subjects, teachers]);
+  }, [initialLesson, isOpen, groups, subjects, teachers, timePairs]);
 
-  // Conflict check: Check if teacher is assigned to another group at this exact day and time
+  // Conflict check: teacher or room clashes at the exact day + pairNumber
   useEffect(() => {
-    if (!formData.teacherName || formData.teacherName === 'Guruh rahbari') {
-      setConflictWarning(null);
-      return;
-    }
+    const warnings: string[] = [];
 
-    const clash = allLessons.find(
-      (l) =>
-        l.id !== formData.id &&
-        l.day === formData.day &&
-        l.pairNumber === formData.pairNumber &&
-        (l.teacherName === formData.teacherName ||
-          l.splitSecondaryTeacher === formData.teacherName) &&
-        l.groupId !== formData.groupId
-    );
-
-    if (clash) {
-      setConflictWarning(
-        `Diqqat: O‘qituvchi "${formData.teacherName}" ushbu vaqtda (${formData.day}, ${formData.pairRoman}-juftlik) boshqa "${clash.groupName}" guruhiga darsga biriktirilgan!`
+    if (formData.teacherName && formData.teacherName !== 'Guruh rahbari') {
+      const teacherClash = allLessons.find(
+        (l) =>
+          l.id !== formData.id &&
+          l.day === formData.day &&
+          l.pairNumber === formData.pairNumber &&
+          (l.teacherName === formData.teacherName ||
+            l.splitSecondaryTeacher === formData.teacherName) &&
+          l.groupId !== formData.groupId
       );
-    } else {
-      setConflictWarning(null);
+      if (teacherClash) {
+        warnings.push(
+          `O‘qituvchi "${formData.teacherName}" ushbu vaqtda (${formData.day}, ${formData.pairRoman}-juftlik) "${teacherClash.groupName}" guruhiga darsga biriktirilgan.`
+        );
+      }
     }
+
+    const cleanRoom = (formData.room || '').trim().toLowerCase();
+    if (cleanRoom && cleanRoom !== "o'quv xonasi" && cleanRoom !== 'o‘quv xonasi') {
+      const roomClash = allLessons.find(
+        (l) =>
+          l.id !== formData.id &&
+          l.day === formData.day &&
+          l.pairNumber === formData.pairNumber &&
+          l.groupId !== formData.groupId &&
+          ((l.room || '').trim().toLowerCase() === cleanRoom ||
+            (l.splitSecondaryRoom || '').trim().toLowerCase() === cleanRoom)
+      );
+      if (roomClash) {
+        warnings.push(
+          `"${formData.room}" xonasi ushbu vaqtda "${roomClash.groupName}" guruhi darsi bilan band.`
+        );
+      }
+    }
+
+    setConflictWarning(warnings.length > 0 ? `Diqqat: ${warnings.join(' ')}` : null);
   }, [
     formData.day,
     formData.pairNumber,
+    formData.pairRoman,
     formData.teacherName,
+    formData.room,
     formData.groupId,
     formData.id,
     allLessons,
   ]);
-
-  const timePairs: { num: number; roman: string; time: string }[] = [
-    { num: 1, roman: 'I', time: '08:30-09:50' },
-    { num: 2, roman: 'II', time: '10:00-11:20' },
-    { num: 3, roman: 'III', time: '11:40-13:00' },
-    { num: 4, roman: 'IV', time: '13:10-14:30' },
-  ];
 
   const handlePairChange = (num: number) => {
     const pair = timePairs.find((p) => p.num === num);
@@ -250,6 +280,22 @@ export const TimetableEditorModal: React.FC<TimetableEditorModalProps> = ({
     const trimmedRoom = formData.room?.trim();
     if (!trimmedRoom) {
       onShowToast('Iltimos, dars o‘tiladigan auditoriya yoki xona raqamini kiriting!', 'error');
+      return;
+    }
+
+    // Blocking check: a group cannot have two lessons at the exact same day & pairNumber
+    const duplicateSlot = allLessons.find(
+      (l) =>
+        l.id !== formData.id &&
+        l.groupId === formData.groupId &&
+        l.day === formData.day &&
+        l.pairNumber === formData.pairNumber
+    );
+    if (duplicateSlot) {
+      onShowToast(
+        `"${formData.groupName}" guruhida ${formData.day} ${formData.pairRoman}-juftlikda "${duplicateSlot.subjectName}" darsi allaqachon mavjud.`,
+        'error'
+      );
       return;
     }
 

@@ -10,6 +10,7 @@ import {
   ShowToastFn,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentWeekdayName } from '../../utils/date';
 import { TimetableEditorModal } from './TimetableEditorModal';
 import {
   Printer,
@@ -31,12 +32,15 @@ import {
 interface TimetableTableProps {
   role: UserRole;
   currentUserName: string;
+  currentStudentGroupId?: string;
+  currentTeacherId?: string;
   onShowToast: ShowToastFn;
 }
 
 export const TimetableTable: React.FC<TimetableTableProps> = ({
   role,
   currentUserName,
+  currentStudentGroupId,
   onShowToast,
 }) => {
   const [timetable, setTimetable] = useState<TimetableLesson[]>(() =>
@@ -54,7 +58,9 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
   );
 
   // Filters
-  const [selectedGroupId, setSelectedGroupId] = useState<string>(groups[0]?.id || '');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(() =>
+    role === 'student' ? currentStudentGroupId || '' : groups[0]?.id || ''
+  );
   const [selectedTeacherName, setSelectedTeacherName] = useState<string>('all');
   const [selectedDayFilter, setSelectedDayFilter] = useState<string>('all');
 
@@ -65,6 +71,12 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingLesson, setEditingLesson] = useState<TimetableLesson | null>(null);
 
+  React.useEffect(() => {
+    if (role === 'student') {
+      setSelectedGroupId(currentStudentGroupId || '');
+    }
+  }, [role, currentStudentGroupId]);
+
   // Reload when storage updates
   React.useEffect(() => {
     const handleUpdate = () => {
@@ -74,44 +86,26 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
       setTeachers(CollegeDataService.getTeachers());
       setSubjects(CollegeDataService.getSubjects());
       setSettings(CollegeDataService.getSettings());
-      setSelectedGroupId((prev) =>
-        prev && nextGroups.some((g) => g.id === prev) ? prev : nextGroups[0]?.id || ''
-      );
+      if (role === 'student') {
+        setSelectedGroupId(currentStudentGroupId || '');
+      } else {
+        setSelectedGroupId((prev) =>
+          prev && nextGroups.some((g) => g.id === prev) ? prev : nextGroups[0]?.id || ''
+        );
+      }
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
-  }, []);
+  }, [role, currentStudentGroupId]);
 
   // Today in Tashkent
-  const todayWeekdayName: Weekday = useMemo(() => {
-    const dayIndex = new Date().getDay();
-    const map: Weekday[] = [
-      'Yakshanba',
-      'Dushanba',
-      'Seshanba',
-      'Chorshanba',
-      'Payshanba',
-      'Juma',
-      'Shanba',
-    ];
-    return map[dayIndex];
-  }, []);
+  const todayWeekdayName: Weekday = useMemo(() => getTashkentWeekdayName(0), []);
+  const tomorrowWeekdayName: Weekday = useMemo(() => getTashkentWeekdayName(1), []);
 
-  const tomorrowWeekdayName: Weekday = useMemo(() => {
-    const dayIndex = (new Date().getDay() + 1) % 7;
-    const map: Weekday[] = [
-      'Yakshanba',
-      'Dushanba',
-      'Seshanba',
-      'Chorshanba',
-      'Payshanba',
-      'Juma',
-      'Shanba',
-    ];
-    return map[dayIndex];
-  }, []);
-
-  const activeGroup = groups.find((g) => g.id === selectedGroupId) || groups[0];
+  const activeGroup =
+    role === 'student'
+      ? groups.find((g) => g.id === currentStudentGroupId)
+      : groups.find((g) => g.id === selectedGroupId) || groups[0];
 
   const daysToRender: Weekday[] = useMemo(() => {
     if (selectedDayFilter === 'today') {
@@ -184,9 +178,22 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
     onShowToast('Dars jadvali CSV formatida yuklab olindi', 'success');
   };
 
+  const lessonSlots = useMemo(() => {
+    return settings.lessonSlots?.length
+      ? settings.lessonSlots
+      : [
+          { pairNumber: 1, pairRoman: 'I', timeLabel: '08:30-09:50' },
+          { pairNumber: 2, pairRoman: 'II', timeLabel: '10:00-11:20' },
+          { pairNumber: 3, pairRoman: 'III', timeLabel: '11:40-13:00' },
+          { pairNumber: 4, pairRoman: 'IV', timeLabel: '13:10-14:30' },
+        ];
+  }, [settings.lessonSlots]);
+
   const filteredTimetable = useMemo(() => {
     return timetable.filter((item) => {
-      if (selectedGroupId !== 'all' && item.groupId !== selectedGroupId) {
+      if (role === 'student') {
+        if (!currentStudentGroupId || item.groupId !== currentStudentGroupId) return false;
+      } else if (selectedGroupId && selectedGroupId !== 'all' && item.groupId !== selectedGroupId) {
         return false;
       }
       if (selectedTeacherName !== 'all') {
@@ -198,22 +205,22 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
       }
       return true;
     });
-  }, [timetable, selectedGroupId, selectedTeacherName]);
+  }, [timetable, role, currentStudentGroupId, selectedGroupId, selectedTeacherName]);
 
-  // Helper to get lessons for a given day
+  // Helper to get lessons for a given day dynamically from settings.lessonSlots
   const getDayLessons = (day: Weekday) => {
-    return [1, 2, 3, 4].map((pairNum) => {
+    return lessonSlots.map((slot) => {
       return (
-        filteredTimetable.find((l) => l.day === day && l.pairNumber === pairNum) || {
-          id: `empty-${day}-${pairNum}`,
+        filteredTimetable.find((l) => l.day === day && l.pairNumber === slot.pairNumber) || {
+          id: `empty-${day}-${slot.pairNumber}`,
           groupId: selectedGroupId,
-          groupName: activeGroup?.name || '12-guruh',
-          academicYear: '2026-2027',
-          semester: 1,
+          groupName: activeGroup?.name || '',
+          academicYear: settings.academicYear || '2026-2027',
+          semester: settings.currentSemester || 1,
           day,
-          pairNumber: pairNum,
-          pairRoman: ['I', 'II', 'III', 'IV'][pairNum - 1],
-          time: settings.lessonSlots[pairNum - 1]?.timeLabel || '08:30-09:50',
+          pairNumber: slot.pairNumber,
+          pairRoman: slot.pairRoman,
+          time: slot.timeLabel,
           subjectId: '',
           subjectName: '',
           teacherId: '',
@@ -227,6 +234,12 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5 w-full max-w-full">
+      {role === 'student' && !currentStudentGroupId && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
+          Sizning o‘quvchi profilingiz hali biror guruhga biriktirilmagan. Dars jadvalini ko‘rish uchun administratorga murojaat qiling.
+        </div>
+      )}
+
       {/* Top Filter and Actions Bar */}
       <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3 no-print">
         {/* Row 1: Filters & Action Buttons */}
@@ -235,17 +248,23 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
             {/* Group Filter */}
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-bold uppercase text-slate-500 shrink-0">Guruh:</span>
-              <select
-                value={selectedGroupId}
-                onChange={(e) => setSelectedGroupId(e.target.value)}
-                className="w-full sm:w-auto py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
-              >
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} — {g.specialty}
-                  </option>
-                ))}
-              </select>
+              {role === 'student' ? (
+                <div className="w-full sm:w-auto py-2 px-3 bg-slate-100 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800 truncate">
+                  {activeGroup ? `${activeGroup.name} — ${activeGroup.specialty}` : 'Biriktirilmagan'}
+                </div>
+              ) : (
+                <select
+                  value={selectedGroupId}
+                  onChange={(e) => setSelectedGroupId(e.target.value)}
+                  className="w-full sm:w-auto py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} — {g.specialty}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             {/* Teacher Filter */}
@@ -704,10 +723,10 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
                               }
                             }}
                           >
-                            {/* Day column (spans 4 rows) */}
+                            {/* Day column (spans dynamic lessonSlots rows) */}
                             {isFirstRowOfDay && (
                               <td
-                                rowSpan={4}
+                                rowSpan={lessonSlots.length || 4}
                                 className="border-2 border-slate-950 p-2 text-center font-black uppercase text-sm tracking-wider align-middle bg-white print-day-col"
                               >
                                 {day}
@@ -786,10 +805,10 @@ export const TimetableTable: React.FC<TimetableTableProps> = ({
                             }
                           }}
                         >
-                          {/* Day column (spans 4 rows) */}
+                          {/* Day column (spans dynamic lessonSlots rows) */}
                           {isFirstRowOfDay && (
                             <td
-                              rowSpan={4}
+                              rowSpan={lessonSlots.length || 4}
                               className="border-2 border-slate-950 p-2 text-center font-black uppercase text-sm tracking-wider align-middle bg-white print-day-col"
                             >
                               {day}

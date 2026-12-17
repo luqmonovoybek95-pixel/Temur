@@ -8,6 +8,7 @@ import {
 import { NavTabId } from '../layout/Sidebar';
 import { UserAccount, Student } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentWeekdayName } from '../../utils/date';
 import { SytLogo } from '../common/SytLogo';
 
 interface StudentDashboardProps {
@@ -30,73 +31,67 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const displayCollegeName = settings.collegeName || 'Sirdaryo Yuridik Texnikumi';
   const displayLogoUrl = CollegeDataService.getLogoUrl();
 
-  const fallbackGroup = groups[0];
-
-  // Find linked student entity
-  const student: Student =
+  // Find linked student entity (never fall back to groups[0] or another student)
+  const matchedStudent =
     students.find((s) => s.id === currentUser.linkedEntityId) ||
     students.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase()) ||
-    students.find((s) => s.id === currentUser.id) || {
-      id: currentUser.linkedEntityId || currentUser.id,
-      fullName: currentUser.fullName,
-      login: currentUser.login,
-      groupId: fallbackGroup?.id || '',
-      groupName: fallbackGroup?.name || 'Guruh biriktirilmagan',
-      phone: currentUser.phone || '—',
-      status: 'Faol',
-      averageGrade: 0,
-      attendancePercent: 100,
-      createdAt: currentUser.createdAt,
-    };
+    students.find((s) => s.id === currentUser.id);
 
-  const studentGrades = grades.filter((g) => g.studentId === student.id);
-  const studentAvgGrade =
+  const student: Student = matchedStudent || {
+    id: currentUser.linkedEntityId || currentUser.id,
+    fullName: currentUser.fullName,
+    login: currentUser.login,
+    groupId: '',
+    groupName: 'Guruh biriktirilmagan',
+    phone: currentUser.phone || '—',
+    status: 'Faol',
+    averageGrade: 0,
+    attendancePercent: 0,
+    createdAt: currentUser.createdAt,
+  };
+
+  const isUnlinkedStudent = !matchedStudent || !matchedStudent.groupId;
+
+  const studentGrades = matchedStudent
+    ? grades.filter((g) => g.studentId === matchedStudent.id)
+    : [];
+  const studentAvgDisplay =
     studentGrades.length > 0
-      ? (
-          studentGrades.reduce((sum, g) => sum + g.gradeValue, 0) / studentGrades.length
-        ).toFixed(1)
-      : (student.averageGrade || 0).toFixed(1);
+      ? `${(studentGrades.reduce((sum, g) => sum + g.gradeValue, 0) / studentGrades.length).toFixed(1)} / 5.0`
+      : matchedStudent && matchedStudent.averageGrade > 0
+      ? `${matchedStudent.averageGrade.toFixed(1)} / 5.0`
+      : '—';
 
-  const studentAttRecords = attendance.filter((a) => a.studentId === student.id);
-  const studentAttPercent =
+  const studentAttRecords = matchedStudent
+    ? attendance.filter((a) => a.studentId === matchedStudent.id)
+    : [];
+  const studentAttDisplay =
     studentAttRecords.length > 0
-      ? Math.round(
+      ? `${Math.round(
           (studentAttRecords.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length /
             studentAttRecords.length) *
             100
-        )
-      : student.attendancePercent ?? 100;
+        )}%`
+      : '—';
 
   const studentHomeworks = student.groupId
     ? homeworks.filter((h) => h.groupId === student.groupId)
-    : homeworks;
+    : [];
 
-  // Today & Tomorrow
-  const todayWeekday = [
-    'Yakshanba',
-    'Dushanba',
-    'Seshanba',
-    'Chorshanba',
-    'Payshanba',
-    'Juma',
-    'Shanba',
-  ][new Date().getDay()];
-  const tomorrowWeekday = [
-    'Yakshanba',
-    'Dushanba',
-    'Seshanba',
-    'Chorshanba',
-    'Payshanba',
-    'Juma',
-    'Shanba',
-  ][(new Date().getDay() + 1) % 7];
+  // Today & Tomorrow in Asia/Tashkent
+  const todayWeekday = getTashkentWeekdayName(0);
+  const tomorrowWeekday = getTashkentWeekdayName(1);
 
-  const todayLessons = timetable.filter(
-    (l) => l.groupId === student.groupId && l.day === todayWeekday && l.subjectName
-  );
-  const tomorrowLessons = timetable.filter(
-    (l) => l.groupId === student.groupId && l.day === tomorrowWeekday && l.subjectName
-  );
+  const todayLessons = student.groupId
+    ? timetable.filter(
+        (l) => l.groupId === student.groupId && l.day === todayWeekday && l.subjectName
+      )
+    : [];
+  const tomorrowLessons = student.groupId
+    ? timetable.filter(
+        (l) => l.groupId === student.groupId && l.day === tomorrowWeekday && l.subjectName
+      )
+    : [];
 
   const studentGroup = groups.find((g) => g.id === student.groupId);
   const groupDisplayName = studentGroup?.name || student.groupName || 'Guruh biriktirilmagan';
@@ -109,6 +104,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   return (
     <div className="space-y-6">
+      {isUnlinkedStudent && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-center justify-between gap-3">
+          <span>
+            Sizning hisobingiz hali o‘quvchi profiliga yoki guruhga biriktirilmagan. Administratorga murojaat qiling.
+          </span>
+        </div>
+      )}
       {/* Student Profile Hero Header with Group & Curator Details */}
       <div className="rounded-2xl bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 p-6 sm:p-8 text-white shadow-lg border border-slate-800">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
@@ -181,7 +183,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <Award className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900">
-            {studentAvgGrade} / 5.0
+            {studentAvgDisplay}
           </div>
           <div className="text-[10px] text-emerald-700 font-bold mt-1">
             {studentGrades.length > 0 ? `${studentGrades.length} ta baho asosida` : 'Baholar kutilmoqda'}
@@ -197,7 +199,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <CheckSquare className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-blue-900">
-            {studentAttPercent}%
+            {studentAttDisplay}
           </div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Darslarga qatnashish</div>
         </div>

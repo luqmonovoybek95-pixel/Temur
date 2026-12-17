@@ -14,6 +14,7 @@ import {
   ShowToastFn,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getMonthShortAndDayFromYMD } from '../../utils/date';
 import {
   ArrowLeft,
   UserCheck,
@@ -119,11 +120,15 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
   const [newMatTitle, setNewMatTitle] = useState('');
   const [newMatSubject, setNewMatSubject] = useState('');
   const [newMatDesc, setNewMatDesc] = useState('');
-  const [newMatType, setNewMatType] = useState<'pdf' | 'doc' | 'link'>('pdf');
+  const [newMatType, setNewMatType] = useState<GroupMaterial['fileType']>('pdf');
+  const [newMatFileUrl, setNewMatFileUrl] = useState('');
+  const [newMatFileName, setNewMatFileName] = useState('');
+  const [newMatFileSize, setNewMatFileSize] = useState('');
+  const [newMatFileData, setNewMatFileData] = useState('');
 
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [newDateTitle, setNewDateTitle] = useState('');
-  const [newDateVal, setNewDateVal] = useState(new Date().toISOString().slice(0, 10));
+  const [newDateVal, setNewDateVal] = useState(() => getTashkentToday());
   const [newDateType, setNewDateType] = useState<'oraliq' | 'imtihon' | 'topshiriq' | 'dam_olish' | 'tadbir'>('oraliq');
   const [newDateDesc, setNewDateDesc] = useState('');
 
@@ -141,17 +146,26 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
     group.curatorName !== 'Sinf kuratori hali tayinlanmagan' &&
     !group.curatorName.includes('tayinlanmagan');
 
-  // Attendance Statistics for this group
-  const totalAttRecords = attendance.length;
-  const presentRecords = attendance.filter((a) => a.status === 'Keldi').length;
-  const excusedRecords = attendance.filter((a) => a.status === 'Sababli').length;
-  const absentRecords = attendance.filter((a) => a.status === 'Kelmadi').length;
-  const groupAttRate =
-    totalAttRecords > 0 ? Math.round((presentRecords / totalAttRecords) * 100) : 0;
+  const myStudentId = currentUser.linkedEntityId || currentUser.id;
+  const visibleAttendance = useMemo(() => {
+    if (role === 'student') {
+      return attendance.filter((a) => a.studentId === myStudentId);
+    }
+    return attendance;
+  }, [attendance, role, myStudentId]);
 
-  // Anomaly Detection: Students with multiple unexcused absences
+  // Attendance Statistics for this group (or student's own stats when role === 'student')
+  const totalAttRecords = visibleAttendance.length;
+  const presentRecords = visibleAttendance.filter((a) => a.status === 'Keldi').length;
+  const excusedRecords = visibleAttendance.filter((a) => a.status === 'Sababli').length;
+  const absentRecords = visibleAttendance.filter((a) => a.status === 'Kelmadi').length;
+  const groupAttRateDisplay =
+    totalAttRecords > 0 ? `${Math.round((presentRecords / totalAttRecords) * 100)}%` : '—';
+
+  // Anomaly Detection: Students with multiple unexcused absences (never shown to students)
   const studentAbsenceMap = useMemo(() => {
     const map: Record<string, { student: Student; unexcusedCount: number; excusedCount: number }> = {};
+    if (role === 'student') return map;
     students.forEach((s) => {
       const sRecords = attendance.filter((a) => a.studentId === s.id);
       const unexcused = sRecords.filter((a) => a.status === 'Kelmadi').length;
@@ -159,11 +173,12 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       map[s.id] = { student: s, unexcusedCount: unexcused, excusedCount: excused };
     });
     return map;
-  }, [students, attendance]);
+  }, [students, attendance, role]);
 
   const atRiskStudents = useMemo(() => {
+    if (role === 'student') return [];
     return Object.values(studentAbsenceMap).filter((item) => item.unexcusedCount >= 2);
-  }, [studentAbsenceMap]);
+  }, [studentAbsenceMap, role]);
 
   // Handlers for Curator / Admin Actions
   const handleCreateAnnouncement = async (e: React.FormEvent) => {
@@ -180,7 +195,7 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       authorName: `${currentUser.fullName} (${isCuratorOfThisGroup ? 'Sinf kuratori' : 'Administrator'})`,
       targetRole: 'Student',
       targetGroupId: group.id,
-      date: new Date().toISOString().slice(0, 10),
+      date: getTashkentToday(),
       priority: newAnnPriority,
     };
 
@@ -203,10 +218,62 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
     }
   };
 
+  const handleMaterialFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      onShowToast('Fayl hajmi 25 MB dan oshmasligi kerak', 'error');
+      e.target.value = '';
+      return;
+    }
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const allowedMap: Record<string, GroupMaterial['fileType']> = {
+      pdf: 'pdf',
+      doc: 'doc',
+      docx: 'docx',
+      ppt: 'ppt',
+      pptx: 'pptx',
+      xls: 'xls',
+      xlsx: 'xlsx',
+      jpg: 'jpg',
+      jpeg: 'jpg',
+      png: 'png',
+    };
+    const detectedType = allowedMap[ext];
+    if (!detectedType) {
+      onShowToast('Faqat PDF, Word, PowerPoint, Excel yoki rasm fayllari yuklanadi', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const sizeStr =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      setNewMatType(detectedType);
+      setNewMatFileName(file.name);
+      setNewMatFileSize(sizeStr);
+      setNewMatFileData(String(reader.result || ''));
+    };
+    reader.onerror = () => {
+      onShowToast('Faylni o‘qishda xatolik yuz berdi', 'error');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMatTitle.trim()) {
       onShowToast('Material nomi kiritilishi shart', 'error');
+      return;
+    }
+    if (newMatType === 'link' && !newMatFileUrl.trim()) {
+      onShowToast('Havola manzilini kiriting', 'error');
+      return;
+    }
+    if (newMatType !== 'link' && !newMatFileData && !newMatFileUrl.trim()) {
+      onShowToast('Fayl biriktiring yoki havola turini tanlang', 'error');
       return;
     }
 
@@ -217,8 +284,12 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       title: newMatTitle.trim(),
       subjectName: newMatSubject.trim() || 'Umumiy darslik',
       fileType: newMatType,
+      fileName: newMatFileName || undefined,
+      fileSize: newMatFileSize || undefined,
+      fileUrl: newMatFileUrl.trim() || undefined,
+      fileData: newMatFileData || undefined,
       author: currentUser.fullName,
-      uploadDate: new Date().toISOString().slice(0, 10),
+      uploadDate: getTashkentToday(),
       description: newMatDesc.trim(),
     };
 
@@ -230,6 +301,10 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
       setNewMatTitle('');
       setNewMatSubject('');
       setNewMatDesc('');
+      setNewMatFileUrl('');
+      setNewMatFileName('');
+      setNewMatFileSize('');
+      setNewMatFileData('');
       onShowToast('Yangi o‘quv materiali serverga saqlandi', 'success');
     } catch {
       // Handled by api error listener
@@ -519,7 +594,9 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                 {group.name} o‘quvchilari tarkibi ({students.length} nafar)
               </h3>
               <p className="text-xs text-slate-500">
-                O‘quvchilarning umumiy ko‘rsatkichlari, GPA va davomat foizlari.
+                {role === 'student'
+                  ? 'Guruhdoshlar tarkibi ro‘yxati.'
+                  : 'O‘quvchilarning umumiy ko‘rsatkichlari, GPA va davomat foizlari.'}
               </p>
             </div>
           </div>
@@ -538,18 +615,30 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                     </span>
                     <div>
                       <h4 className="font-extrabold text-slate-900 text-sm">{student.fullName}</h4>
-                      <div className="text-[11px] font-mono text-blue-900 font-bold">{student.login}</div>
+                      {role !== 'student' && (
+                        <div className="text-[11px] font-mono text-blue-900 font-bold">{student.login}</div>
+                      )}
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-extrabold text-xs border border-emerald-200">
-                    GPA: {student.averageGrade}
-                  </span>
+                  {role !== 'student' ? (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-extrabold text-xs border border-emerald-200">
+                      GPA: {student.averageGrade > 0 ? student.averageGrade : '—'}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                      {student.status || 'Faol'}
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
-                  <span>Davomat: <b>{student.attendancePercent}%</b></span>
-                  <span>{student.phone}</span>
-                </div>
+                {role !== 'student' && (
+                  <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    <span>
+                      Davomat: <b>{student.attendancePercent > 0 ? `${student.attendancePercent}%` : '—'}</b>
+                    </span>
+                    <span>{student.phone || '—'}</span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -561,10 +650,14 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                 <tr className="bg-slate-50 text-slate-500 font-extrabold uppercase tracking-wider text-[11px] border-b border-slate-200">
                   <th className="py-3 px-4 w-12 text-center">№</th>
                   <th className="py-3 px-4">F.I.SH</th>
-                  <th className="py-3 px-3">Login</th>
-                  <th className="py-3 px-3">Telefon raqami</th>
-                  <th className="py-3 px-3 text-center">O‘rtacha baho</th>
-                  <th className="py-3 px-3 text-center">Davomat</th>
+                  {role !== 'student' && (
+                    <>
+                      <th className="py-3 px-3">Login</th>
+                      <th className="py-3 px-3">Telefon raqami</th>
+                      <th className="py-3 px-3 text-center">O‘rtacha baho</th>
+                      <th className="py-3 px-3 text-center">Davomat</th>
+                    </>
+                  )}
                   <th className="py-3 px-4 text-center">Holat</th>
                 </tr>
               </thead>
@@ -573,19 +666,23 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                   <tr key={student.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-4 text-center text-slate-400 font-bold">{idx + 1}</td>
                     <td className="py-3 px-4 font-bold text-slate-900">{student.fullName}</td>
-                    <td className="py-3 px-3 font-mono font-bold text-blue-900">{student.login}</td>
-                    <td className="py-3 px-3 text-slate-600">{student.phone}</td>
-                    <td className="py-3 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-extrabold border border-emerald-200">
-                        {student.averageGrade} / 5.0
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-center font-bold text-slate-800">
-                      {student.attendancePercent}%
-                    </td>
+                    {role !== 'student' && (
+                      <>
+                        <td className="py-3 px-3 font-mono font-bold text-blue-900">{student.login}</td>
+                        <td className="py-3 px-3 text-slate-600">{student.phone || '—'}</td>
+                        <td className="py-3 px-3 text-center">
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-extrabold border border-emerald-200">
+                            {student.averageGrade > 0 ? `${student.averageGrade} / 5.0` : '—'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-center font-bold text-slate-800">
+                          {student.attendancePercent > 0 ? `${student.attendancePercent}%` : '—'}
+                        </td>
+                      </>
+                    )}
                     <td className="py-3 px-4 text-center">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                        Faol
+                        {student.status || 'Faol'}
                       </span>
                     </td>
                   </tr>
@@ -666,10 +763,12 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                Guruh davomat ko‘rsatkichi
+                {role === 'student' ? 'Shaxsiy davomat ko‘rsatkichi' : 'Guruh davomat ko‘rsatkichi'}
               </span>
-              <div className="text-2xl font-black text-slate-900">{groupAttRate}%</div>
-              <div className="text-[10px] text-emerald-600 font-semibold mt-1">O‘rtacha ko‘rsatkich</div>
+              <div className="text-2xl font-black text-slate-900">{groupAttRateDisplay}</div>
+              <div className="text-[10px] text-emerald-600 font-semibold mt-1">
+                {totalAttRecords > 0 ? 'O‘rtacha ko‘rsatkich' : 'Qaydlar kiritilmagan'}
+              </div>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -697,8 +796,8 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
             </div>
           </div>
 
-          {/* Anomaly / Warning section */}
-          {atRiskStudents.length > 0 && (
+          {/* Anomaly / Warning section (hidden for students) */}
+          {role !== 'student' && atRiskStudents.length > 0 && (
             <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs space-y-2">
               <div className="flex items-center gap-2 font-bold text-rose-900">
                 <AlertTriangle className="w-4 h-4 text-rose-600" />
@@ -724,27 +823,33 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
           )}
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-            <h4 className="font-extrabold text-sm text-slate-900 mb-2">So‘nggi qayd etilgan davomatlar</h4>
+            <h4 className="font-extrabold text-sm text-slate-900 mb-2">
+              {role === 'student' ? 'Mening davomat yozuvlarim' : 'So‘nggi qayd etilgan davomatlar'}
+            </h4>
             <div className="divide-y divide-slate-100 text-xs">
-              {attendance.slice(0, 8).map((rec) => (
-                <div key={rec.id} className="py-2.5 flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-slate-900">{rec.studentName}</span>
-                    <span className="text-slate-500 ml-2">({rec.subjectName} · {rec.date})</span>
+              {visibleAttendance.length === 0 ? (
+                <div className="py-6 text-center text-slate-400">Hozircha davomat yozuvlari mavjud emas.</div>
+              ) : (
+                visibleAttendance.slice(0, 12).map((rec) => (
+                  <div key={rec.id} className="py-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="font-bold text-slate-900">{rec.studentName}</span>
+                      <span className="text-slate-500 ml-2">({rec.subjectName} · {rec.date})</span>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-md font-bold text-xs ${
+                        rec.status === 'Keldi'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : rec.status === 'Sababli'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {rec.status === 'Sababli' ? 'Sababli kelmadi' : rec.status}
+                    </span>
                   </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-md font-bold text-xs ${
-                      rec.status === 'Keldi'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : rec.status === 'Sababli'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-rose-100 text-rose-800'
-                    }`}
-                  >
-                    {rec.status === 'Sababli' ? 'Sababli kelmadi' : rec.status}
-                  </span>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -953,7 +1058,9 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
           </div>
 
           <div className="space-y-3">
-            {importantDates.map((item) => (
+            {importantDates.map((item) => {
+              const { monthShort, day } = getMonthShortAndDayFromYMD(item.date);
+              return (
               <div
                 key={item.id}
                 className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-start justify-between gap-4"
@@ -961,10 +1068,10 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                 <div className="flex items-start gap-3">
                   <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 flex flex-col items-center justify-center shrink-0">
                     <span className="text-[10px] font-extrabold uppercase">
-                      {new Date(item.date).toLocaleDateString('uz-UZ', { month: 'short' })}
+                      {monthShort}
                     </span>
                     <span className="text-base font-black leading-none">
-                      {new Date(item.date).getDate()}
+                      {day}
                     </span>
                   </div>
                   <div>
@@ -979,7 +1086,8 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                   {item.type}
                 </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1084,15 +1192,53 @@ export const GroupDetailView: React.FC<GroupDetailViewProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">Format turi</label>
                 <select
                   value={newMatType}
-                  onChange={(e) => setNewMatType(e.target.value as any)}
+                  onChange={(e) => setNewMatType(e.target.value as GroupMaterial['fileType'])}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
                 >
                   <option value="pdf">PDF hujjat</option>
                   <option value="doc">Word / DOC</option>
+                  <option value="docx">Word / DOCX</option>
+                  <option value="ppt">PowerPoint / PPT</option>
+                  <option value="pptx">PowerPoint / PPTX</option>
+                  <option value="xls">Excel / XLS</option>
+                  <option value="xlsx">Excel / XLSX</option>
+                  <option value="jpg">Rasm / JPG</option>
+                  <option value="png">Rasm / PNG</option>
                   <option value="link">Havola (Link)</option>
                 </select>
               </div>
             </div>
+
+            {newMatType === 'link' ? (
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Havola manzili (URL)</label>
+                <input
+                  type="url"
+                  required
+                  value={newMatFileUrl}
+                  onChange={(e) => setNewMatFileUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Fayl yuklash (25 MB gacha)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png"
+                  onChange={handleMaterialFileChange}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-900 file:text-white file:font-bold cursor-pointer"
+                />
+                {newMatFileName && (
+                  <div className="mt-1 text-[11px] font-semibold text-emerald-700">
+                    Tanlandi: {newMatFileName} ({newMatFileSize})
+                  </div>
+                )}
+              </div>
+            )}
 
             <div>
               <label className="block font-bold text-slate-700 mb-1">Qisqacha tavsif</label>

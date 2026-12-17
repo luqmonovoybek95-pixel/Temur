@@ -10,6 +10,7 @@ import {
   ShowToastFn,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getTashkentDateOffset } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import {
   FileQuestion,
@@ -48,6 +49,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   );
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
+  const [students, setStudents] = useState(() => CollegeDataService.getStudents());
 
   // Listen for storage events (e.g. When a new group is saved, groups list automatically updates)
   useEffect(() => {
@@ -56,10 +58,19 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
       setTestResults(CollegeDataService.getTestResults());
       setGroups(CollegeDataService.getGroups());
       setSubjects(CollegeDataService.getSubjects());
+      setStudents(CollegeDataService.getStudents());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
+
+  const activeStudent = useMemo(() => {
+    if (role !== 'student') return undefined;
+    return (
+      students.find((s) => s.id === currentUser.linkedEntityId) ||
+      students.find((s) => (s.login || '').toLowerCase() === (currentUser.login || '').toLowerCase())
+    );
+  }, [role, students, currentUser]);
 
   // Filter states
   const [filterGroup, setFilterGroup] = useState<string>('all');
@@ -77,10 +88,8 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   const [formDuration, setFormDuration] = useState(30);
   const [formMaxScore, setFormMaxScore] = useState(5);
   const [formPassingScore, setFormPassingScore] = useState(3);
-  const [formStartDate, setFormStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [formEndDate, setFormEndDate] = useState(
-    new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
-  );
+  const [formStartDate, setFormStartDate] = useState(() => getTashkentToday());
+  const [formEndDate, setFormEndDate] = useState(() => getTashkentDateOffset(7));
   const [formStatus, setFormStatus] = useState<'Faol' | 'Rejalashtirilgan' | 'Yakunlangan'>('Faol');
 
   // Questions within the test
@@ -92,11 +101,12 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   const [newOptionD, setNewOptionD] = useState('');
   const [newCorrectIndex, setNewCorrectIndex] = useState(0);
 
-  // Interactive Test Taking (for students or preview)
+  // Interactive Test Taking (for students or read-only preview for staff)
   const [activeTakingTest, setActiveTakingTest] = useState<TestItem | null>(null);
   const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
   const [testCompletedResult, setTestCompletedResult] = useState<TestResultItem | null>(null);
   const [isSubmittingTest, setIsSubmittingTest] = useState(false);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState<number | null>(null);
   const [isSavingTest, setIsSavingTest] = useState(false);
   const [testToDelete, setTestToDelete] = useState<TestItem | null>(null);
 
@@ -111,17 +121,10 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
     setFormDuration(30);
     setFormMaxScore(5);
     setFormPassingScore(3);
-    setFormStartDate(new Date().toISOString().slice(0, 10));
-    setFormEndDate(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+    setFormStartDate(getTashkentToday());
+    setFormEndDate(getTashkentDateOffset(7));
     setFormStatus('Faol');
-    setQuestions([
-      {
-        id: `q-${Date.now()}-1`,
-        questionText: '1-savol matnini kiriting...',
-        options: ['A varianti', 'B varianti', 'C varianti', 'D varianti'],
-        correctOptionIndex: 0,
-      },
-    ]);
+    setQuestions([]);
     setIsModalOpen(true);
   };
 
@@ -209,7 +212,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
       endDate: formEndDate,
       status: formStatus,
       questions,
-      createdAt: editingTest ? editingTest.createdAt : new Date().toISOString().slice(0, 10),
+      createdAt: editingTest ? editingTest.createdAt : getTashkentToday(),
     };
 
     setIsSavingTest(true);
@@ -238,31 +241,70 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   };
 
   // Student Test Submission (Server-side grading)
-  const startTestTaking = (test: TestItem) => {
+  const startTestTaking = (test: TestItem, existingResult?: TestResultItem) => {
     setActiveTakingTest(test);
     setUserAnswers({});
-    setTestCompletedResult(null);
+    if (existingResult) {
+      setTestCompletedResult(existingResult);
+      setTimeLeftSeconds(null);
+    } else {
+      setTestCompletedResult(null);
+      setTimeLeftSeconds(role === 'student' ? (test.durationMinutes || 30) * 60 : null);
+    }
   };
 
-  const submitTestAnswers = async () => {
-    if (!activeTakingTest || isSubmittingTest) return;
+  const submitTestAnswers = React.useCallback(async () => {
+    if (!activeTakingTest || isSubmittingTest || role !== 'student') return;
     setIsSubmittingTest(true);
     try {
       const result = await CollegeDataService.submitTestAnswers(activeTakingTest.id, userAnswers);
       setTestResults(CollegeDataService.getTestResults());
       setTestCompletedResult(result);
+      setTimeLeftSeconds(null);
       onShowToast(`Test yakunlandi! Natijangiz: ${result.score} ball (${result.percentage}%)`, 'success');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Test javoblarini tekshirishda xatolik', 'error');
     } finally {
       setIsSubmittingTest(false);
     }
+  }, [activeTakingTest, isSubmittingTest, role, userAnswers, onShowToast]);
+
+  // Live countdown timer when student is actively taking a test
+  useEffect(() => {
+    if (
+      !activeTakingTest ||
+      role !== 'student' ||
+      testCompletedResult ||
+      timeLeftSeconds === null
+    ) {
+      return;
+    }
+    if (timeLeftSeconds <= 0) {
+      void submitTestAnswers();
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTimeLeftSeconds((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTakingTest, role, testCompletedResult, timeLeftSeconds, submitTestAnswers]);
+
+  const formatCountdown = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Filtered tests
+  const today = getTashkentToday();
+
+  // Filtered tests (student strictly sees only their own group tests)
   const filteredTests = useMemo(() => {
     return tests.filter((t) => {
-      if (filterGroup !== 'all' && t.groupId !== filterGroup) return false;
+      if (role === 'student') {
+        if (!activeStudent?.groupId || t.groupId !== activeStudent.groupId) return false;
+      } else if (filterGroup !== 'all' && t.groupId !== filterGroup) {
+        return false;
+      }
       if (filterSubject !== 'all' && t.subjectId !== filterSubject) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -274,7 +316,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
       }
       return true;
     });
-  }, [tests, filterGroup, filterSubject, searchQuery]);
+  }, [tests, role, activeStudent, filterGroup, filterSubject, searchQuery]);
 
   return (
     <div className="space-y-6">
@@ -342,11 +384,10 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
           </div>
           <div className="text-2xl font-black text-amber-600">
             {testResults.length > 0
-              ? Math.round(
+              ? `${Math.round(
                   (testResults.filter((r) => r.passed).length / testResults.length) * 100
-                )
-              : 100}
-            %
+                )}%`
+              : '—'}
           </div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Muvaffaqiyat ko‘rsatkichi</div>
         </div>
@@ -366,18 +407,20 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
             />
           </div>
 
-          <select
-            value={filterGroup}
-            onChange={(e) => setFilterGroup(e.target.value)}
-            className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
-          >
-            <option value="all">Barcha guruhlar</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+          {role !== 'student' && (
+            <select
+              value={filterGroup}
+              onChange={(e) => setFilterGroup(e.target.value)}
+              className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+            >
+              <option value="all">Barcha guruhlar</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             value={filterSubject}
@@ -499,13 +542,15 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                         Topshirildi: {studentResult.score} / {studentResult.maxScore} ball
                       </span>
                       <button
-                        onClick={() => startTestTaking(test)}
-                        className="text-xs font-bold text-blue-900 hover:underline"
+                        onClick={() => startTestTaking(test, studentResult)}
+                        className="text-xs font-bold text-blue-900 hover:underline cursor-pointer"
                       >
-                        Qayta ko‘rish
+                        Natijani ko‘rish
                       </button>
                     </div>
-                  ) : test.status === 'Faol' ? (
+                  ) : test.status === 'Faol' &&
+                    (!test.startDate || today >= test.startDate) &&
+                    (!test.endDate || today <= test.endDate) ? (
                     <button
                       onClick={() => startTestTaking(test)}
                       className="w-full py-2 px-3 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
@@ -514,7 +559,13 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                       <span>Testni boshlash</span>
                     </button>
                   ) : (
-                    <span className="text-xs text-slate-400 font-medium">Hozircha faol emas</span>
+                    <span className="text-xs text-slate-400 font-medium">
+                      {test.status === 'Faol' && test.endDate && today > test.endDate
+                        ? 'Topshirish muddati tugagan'
+                        : test.status === 'Faol' && test.startDate && today < test.startDate
+                        ? `Boshlanish sanasi: ${test.startDate}`
+                        : 'Hozircha faol emas'}
+                    </span>
                   )
                 ) : (
                   <div className="w-full flex items-center justify-between gap-2">
@@ -852,9 +903,26 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100 text-slate-600">
-                  <span>Fan: <b className="text-slate-900">{activeTakingTest.subjectName}</b></span>
-                  <span>Vaqt: <b className="text-blue-900">{activeTakingTest.durationMinutes} daqiqa</b></span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-slate-600">
+                  <span>
+                    Fan: <b className="text-slate-900">{activeTakingTest.subjectName}</b>
+                  </span>
+                  {role === 'student' && timeLeftSeconds !== null ? (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-black text-xs ${
+                        timeLeftSeconds <= 60
+                          ? 'bg-rose-100 text-rose-700 animate-pulse'
+                          : 'bg-blue-50 text-blue-900 border border-blue-200'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Qolgan vaqt: {formatCountdown(timeLeftSeconds)}</span>
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px]">
+                      Faqat ko‘rish rejimi ({activeTakingTest.durationMinutes} daq)
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-4">
@@ -865,44 +933,79 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        {q.options.map((opt, optIdx) => (
-                          <label
-                            key={optIdx}
-                            className={`flex items-center gap-2.5 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                              userAnswers[idx] === optIdx
-                                ? 'bg-blue-50 border-blue-600 font-bold text-blue-950'
-                                : 'bg-white border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`question-${idx}`}
-                              checked={userAnswers[idx] === optIdx}
-                              onChange={() => setUserAnswers({ ...userAnswers, [idx]: optIdx })}
-                              className="w-3.5 h-3.5 text-blue-900"
-                            />
-                            <span>
-                              <b>{['A', 'B', 'C', 'D'][optIdx]})</b> {opt}
-                            </span>
-                          </label>
-                        ))}
+                        {q.options.map((opt, optIdx) => {
+                          const isCorrectPreview =
+                            role !== 'student' && q.correctOptionIndex === optIdx;
+                          return (
+                            <label
+                              key={optIdx}
+                              className={`flex items-center gap-2.5 p-2 rounded-lg border text-xs transition-colors ${
+                                role !== 'student'
+                                  ? isCorrectPreview
+                                    ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900'
+                                    : 'bg-white border-slate-200 text-slate-700'
+                                  : userAnswers[idx] === optIdx
+                                  ? 'bg-blue-50 border-blue-600 font-bold text-blue-950 cursor-pointer'
+                                  : 'bg-white border-slate-200 hover:bg-slate-100 cursor-pointer'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`question-${idx}`}
+                                disabled={role !== 'student'}
+                                checked={
+                                  role !== 'student'
+                                    ? isCorrectPreview
+                                    : userAnswers[idx] === optIdx
+                                }
+                                onChange={() => {
+                                  if (role === 'student') {
+                                    setUserAnswers({ ...userAnswers, [idx]: optIdx });
+                                  }
+                                }}
+                                className="w-3.5 h-3.5 text-blue-900"
+                              />
+                              <span>
+                                <b>{['A', 'B', 'C', 'D'][optIdx]})</b> {opt}
+                                {isCorrectPreview && ' ✓'}
+                              </span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
                 </div>
 
                 <div className="pt-3 flex items-center justify-between border-t border-slate-100">
-                  <span className="text-[11px] text-slate-500">
-                    Javob berildi: {Object.keys(userAnswers).length} / {activeTakingTest.questions.length} ta
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isSubmittingTest}
-                    onClick={submitTestAnswers}
-                    className="py-2.5 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSubmittingTest ? 'Tekshirilmoqda...' : 'Testni yakunlash va baholash'}
-                  </button>
+                  {role === 'student' ? (
+                    <>
+                      <span className="text-[11px] text-slate-500">
+                        Javob berildi: {Object.keys(userAnswers).length} / {activeTakingTest.questions.length} ta
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSubmittingTest}
+                        onClick={submitTestAnswers}
+                        className="py-2.5 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSubmittingTest ? 'Tekshirilmoqda...' : 'Testni yakunlash va baholash'}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-[11px] text-slate-500">
+                        Jami savollar: {activeTakingTest.questions.length} ta
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTakingTest(null)}
+                        className="py-2 px-5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl cursor-pointer"
+                      >
+                        Yopish
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}

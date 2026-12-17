@@ -1,7 +1,6 @@
 import express, { type Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import {
   getDb,
   runHealthProbe,
@@ -9,9 +8,11 @@ import {
   getDocById,
   saveDocById,
   deleteDocById,
+  commitBatchedOps,
   saveMaterialChunks,
   loadMaterialFileData,
   deleteMaterialChunks,
+  type BatchWriteOp,
 } from './server/db.ts';
 import {
   hashPassword,
@@ -21,6 +22,7 @@ import {
   createSession,
   getSessionFromRequest,
   deleteSessionFromRequest,
+  deleteSessionsByUserIds,
   setSessionCookie,
   clearSessionCookie,
   updateSessionFlag,
@@ -33,6 +35,7 @@ import {
   type AuthedRequest,
 } from './server/auth.ts';
 import { ensureSeeded, DEFAULT_TEXNIKUM_ID } from './server/seed.ts';
+import { getTashkentToday, getTashkentTimestampMinute } from './server/date.ts';
 import { INITIAL_SETTINGS } from './src/services/initialData.ts';
 import type {
   UserAccount,
@@ -56,10 +59,13 @@ import type {
   UserRole,
 } from './src/types/index.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const DEFAULT_LOGO_PATH = path.resolve(__dirname, 'public', 'assets', 'aistudio', 'image_25f0d01c.png');
+const DEFAULT_LOGO_PATH = path.resolve(
+  process.cwd(),
+  'public',
+  'assets',
+  'aistudio',
+  'image_25f0d01c.png'
+);
 const COLLEGE_LOGO_DOC_ID = 'collegeLogo';
 const MAX_LOGO_BYTES = 500 * 1024;
 const ALLOWED_ROLES: UserRole[] = ['admin', 'teacher', 'student'];
@@ -77,7 +83,29 @@ const app = express();
 app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: '40mb' }));
+// Block direct HTTP access to server bundles, source maps, and backend source files
+app.use((req, res, next) => {
+  let decodedPath = req.path;
+  try {
+    decodedPath = decodeURIComponent(req.path);
+  } catch {
+    return res.status(400).end();
+  }
+  const normalized = decodedPath.toLowerCase();
+  if (
+    normalized.endsWith('.cjs') ||
+    normalized.endsWith('.map') ||
+    normalized === '/server.ts' ||
+    normalized === '/server' ||
+    normalized === '/dist/server.cjs' ||
+    normalized.startsWith('/server/')
+  ) {
+    return res.status(404).end();
+  }
+  return next();
+});
+
+app.use(express.json({ limit: '45mb' }));
 
 // Audit helper persisted directly to Firestore
 async function writeAuditLog(
@@ -114,18 +142,31 @@ async function recalculateStudentMetricsInDb(texnikumId: string, studentId: stri
     db.collection('attendance').where('texnikumId', '==', texnikumId).where('studentId', '==', studentId).get(),
   ]);
 
-  const updates: Record<string, unknown> = {};
-  if (!gradesSnap.empty) {
-    const sum = gradesSnap.docs.reduce((acc, d) => acc + Number(d.data().gradeValue || 0), 0);
-    updates.averageGrade = Number((sum / gradesSnap.size).toFixed(1));
-  }
-  if (!attSnap.empty) {
-    const presentCount = attSnap.docs.filter((d) => d.data().status === 'Keldi').length;
-    updates.attendancePercent = Math.round((presentCount / attSnap.size) * 100);
-  }
-  if (Object.keys(updates).length > 0) {
-    await studentRef.set(updates, { merge: true });
-  }
+  const gradesAverage = !gradesSnap.empty
+    ? Number(
+        (
+          gradesSnap.docs.reduce((acc, d) => acc + Number(d.data().gradeValue || 0), 0) /
+          gradesSnap.size
+        ).toFixed(1)
+      )
+    : 0;
+
+  const attendancePercent = !attSnap.empty
+    ? Math.round(
+        (attSnap.docs.filter((d) => d.data().status === 'Keldi' || d.data().status === 'Sababli')
+          .length /
+          attSnap.size) *
+          100
+      )
+    : 0;
+
+  await studentRef.set(
+    {
+      averageGrade: gradesAverage,
+      attendancePercent,
+    },
+    { merge: true }
+  );
 }
 
 function validateLogoMagicBytes(mime: string, buf: Buffer): boolean {
@@ -143,6 +184,122 @@ function validateLogoMagicBytes(mime: string, buf: Buffer): boolean {
     );
   }
   return false;
+}
+
+async function assertLoginAvailable(
+  texnikumId: string,
+  cleanLogin: string,
+  exclude: { studentId?: string; teacherId?: string; userId?: string } = {}
+): Promise<boolean> {
+  const [users, students, teachers] = await Promise.all([
+    listByTexnikum<UserAccount>('users', texnikumId),
+    listByTexnikum<Student>('students', texnikumId),
+    listByTexnikum<Teacher>('teachers', texnikumId),
+  ]);
+
+  const userTaken = users.some((u) => {
+    if ((u.login || '').toLowerCase() !== cleanLogin) return false;
+    if (exclude.userId && u.id === exclude.userId) return false;
+    if (exclude.studentId && (u.linkedEntityId === exclude.studentId || u.id === `usr-${exclude.studentId}`)) {
+      return false;
+    }
+    if (exclude.teacherId && (u.linkedEntityId === exclude.teacherId || u.id === `usr-${exclude.teacherId}`)) {
+      return false;
+    }
+    return true;
+  });
+  if (userTaken) return false;
+
+  const excludeUser = exclude.userId ? users.find((u) => u.id === exclude.userId) : undefined;
+  const linkedId = excludeUser?.linkedEntityId;
+
+  const studentTaken = students.some((s) => {
+    if ((s.login || '').toLowerCase() !== cleanLogin) return false;
+    if (exclude.studentId && s.id === exclude.studentId) return false;
+    if (linkedId && s.id === linkedId) return false;
+    return true;
+  });
+  if (studentTaken) return false;
+
+  const teacherTaken = teachers.some((t) => {
+    if ((t.login || '').toLowerCase() !== cleanLogin) return false;
+    if (exclude.teacherId && t.id === exclude.teacherId) return false;
+    if (linkedId && t.id === linkedId) return false;
+    return true;
+  });
+  return !teacherTaken;
+}
+
+async function verifyTeacherAssignment(
+  texnikumId: string,
+  session: NonNullable<AuthedRequest['session']>,
+  opts: { groupId?: string; subjectId?: string; allowCuratorOnly?: boolean }
+): Promise<{ allowed: boolean; teacher: Teacher | null }> {
+  const [teachers, subjects, schedules, groups] = await Promise.all([
+    listByTexnikum<Teacher>('teachers', texnikumId),
+    listByTexnikum<Subject>('subjects', texnikumId),
+    listByTexnikum<TimetableLesson>('schedules', texnikumId),
+    listByTexnikum<Group>('groups', texnikumId),
+  ]);
+
+  const teacher =
+    teachers.find((t) => t.id === session.linkedEntityId) ||
+    teachers.find((t) => t.login.toLowerCase() === session.login.toLowerCase()) ||
+    null;
+
+  if (!teacher) {
+    return { allowed: false, teacher: null };
+  }
+
+  const tName = teacher.fullName.trim().toLowerCase();
+  const matchesTeacherName = (name?: string) => Boolean(name && name.trim().toLowerCase() === tName);
+
+  const { groupId, subjectId, allowCuratorOnly } = opts;
+
+  if (allowCuratorOnly && groupId) {
+    const grp = groups.find((g) => g.id === groupId);
+    if (grp && (grp.curatorTeacherId === teacher.id || matchesTeacherName(grp.curatorName))) {
+      return { allowed: true, teacher };
+    }
+  }
+
+  const lessonMatchesTeacher = (l: TimetableLesson) =>
+    l.teacherId === teacher.id ||
+    matchesTeacherName(l.teacherName) ||
+    matchesTeacherName(l.splitSecondaryTeacher);
+
+  const subjectMatchesTeacher = (s: Subject) =>
+    (Array.isArray(s.teacherIds) && s.teacherIds.includes(teacher.id)) ||
+    (Array.isArray(s.teacherNames) && s.teacherNames.some((n) => matchesTeacherName(n)));
+
+  let groupAllowed = !groupId;
+  if (groupId) {
+    const inTeacherGroups = Array.isArray(teacher.groupIds) && teacher.groupIds.includes(groupId);
+    const inSchedulesGroup = schedules.some((l) => l.groupId === groupId && lessonMatchesTeacher(l));
+    const inSubjectsGroup = subjects.some(
+      (s) =>
+        subjectMatchesTeacher(s) &&
+        (!Array.isArray(s.groupIds) || s.groupIds.length === 0 || s.groupIds.includes(groupId))
+    );
+    groupAllowed = inTeacherGroups || inSchedulesGroup || inSubjectsGroup;
+  }
+
+  let subjectAllowed = !subjectId;
+  if (subjectId) {
+    const inTeacherSubjects =
+      Array.isArray(teacher.subjectIds) && teacher.subjectIds.includes(subjectId);
+    const subjObj = subjects.find((s) => s.id === subjectId);
+    const inSubjectOwners = subjObj ? subjectMatchesTeacher(subjObj) : false;
+    const inScheduleForGroupAndSubject = schedules.some(
+      (l) =>
+        (!groupId || l.groupId === groupId) &&
+        l.subjectId === subjectId &&
+        lessonMatchesTeacher(l)
+    );
+    subjectAllowed = inTeacherSubjects || inSubjectOwners || inScheduleForGroupAndSubject;
+  }
+
+  return { allowed: groupAllowed && subjectAllowed, teacher };
 }
 
 // --- HEALTH CHECK (Write + Read Firestore Probe) ---
@@ -621,24 +778,102 @@ app.get('/api/sync', requireAuth, async (req: AuthedRequest, res: Response) => {
     const isStudent = session.role === 'student';
     const studentEntityId = session.linkedEntityId;
 
-    // Security: Strip answer keys for students
+    const myStudent = isStudent
+      ? students.find(
+          (s) =>
+            (studentEntityId && s.id === studentEntityId) ||
+            s.login.toLowerCase() === session.login.toLowerCase()
+        )
+      : undefined;
+    const effectiveStudentId = myStudent?.id || studentEntityId || '';
+    const myGroupId = myStudent?.groupId || '';
+
+    const safeGroups = isStudent
+      ? myGroupId
+        ? groups.filter((g) => g.id === myGroupId)
+        : []
+      : groups;
+
+    // Privacy: students only see own full record; classmates expose ONLY name + group metadata
+    const safeStudents = isStudent
+      ? myStudent && myGroupId
+        ? students
+            .filter((s) => s.groupId === myGroupId)
+            .map((s) =>
+              s.id === myStudent.id
+                ? s
+                : ({
+                    id: s.id,
+                    texnikumId: s.texnikumId,
+                    fullName: s.fullName,
+                    groupId: s.groupId,
+                    groupName: s.groupName,
+                    status: s.status,
+                  } as unknown as Student)
+            )
+        : []
+      : students;
+
+    const safeTimetable = isStudent
+      ? myGroupId
+        ? schedules.filter((l) => l.groupId === myGroupId)
+        : []
+      : schedules;
+
+    const safeHomeworks = isStudent
+      ? myGroupId
+        ? homework.filter((h) => h.groupId === myGroupId)
+        : []
+      : homework;
+
+    const safeTopics = isStudent
+      ? myGroupId
+        ? topics.filter((t) => t.groupId === myGroupId)
+        : []
+      : topics;
+
+    const safeMaterials = isStudent
+      ? myGroupId
+        ? materials.filter((m) => m.groupId === 'all' || m.groupId === myGroupId)
+        : []
+      : materials;
+
+    const safeAnnouncements = isStudent
+      ? announcements.filter(
+          (a) =>
+            (a.targetRole === 'All' || a.targetRole === 'Student') &&
+            (!a.targetGroupId || (myGroupId && a.targetGroupId === myGroupId))
+        )
+      : announcements;
+
+    const safeImportantDates = isStudent
+      ? importantDates.filter((d) => !d.groupId || (myGroupId && d.groupId === myGroupId))
+      : importantDates;
+
+    // Security: Strip answer keys and unrelated groups for students
     const safeTests = isStudent
-      ? tests.map((t) => ({
+      ? (myGroupId ? tests.filter((t) => t.groupId === myGroupId) : []).map((t) => ({
           ...t,
           questions: (t.questions || []).map(({ correctOptionIndex: _c, ...q }) => q),
         }))
       : tests;
 
     const safeGrades = isStudent
-      ? grades.filter((g) => g.studentId === studentEntityId)
+      ? effectiveStudentId
+        ? grades.filter((g) => g.studentId === effectiveStudentId)
+        : []
       : grades;
 
     const safeAttendance = isStudent
-      ? attendance.filter((a) => a.studentId === studentEntityId)
+      ? effectiveStudentId
+        ? attendance.filter((a) => a.studentId === effectiveStudentId)
+        : []
       : attendance;
 
     const safeTestResults = isStudent
-      ? testResults.filter((r) => r.studentId === studentEntityId)
+      ? effectiveStudentId
+        ? testResults.filter((r) => r.studentId === effectiveStudentId)
+        : []
       : testResults;
 
     // Never leak passwordHash; hide any legacy non-standard roles; students only see own account
@@ -669,19 +904,19 @@ app.get('/api/sync', requireAuth, async (req: AuthedRequest, res: Response) => {
       texnikumId,
       data: {
         settings,
-        groups,
+        groups: safeGroups,
         teachers,
         subjects,
-        students,
-        timetable: schedules,
+        students: safeStudents,
+        timetable: safeTimetable,
         grades: safeGrades,
         attendance: safeAttendance,
-        homeworks: homework,
-        announcements,
-        topics,
+        homeworks: safeHomeworks,
+        announcements: safeAnnouncements,
+        topics: safeTopics,
         auditLogs: sortedAudit,
-        materials,
-        importantDates,
+        materials: safeMaterials,
+        importantDates: safeImportantDates,
         tests: safeTests,
         testResults: safeTestResults,
         users: safeUsers,
@@ -752,6 +987,70 @@ app.post(
       };
 
       await saveDocById('groups', id, groupDoc as unknown as Record<string, unknown>);
+
+      // Cascade groupName updates when an existing group is renamed
+      if (existing && existing.name !== groupDoc.name) {
+        const db = getDb();
+        const cascadeOps: BatchWriteOp[] = [];
+        const collectionsWithGroupName = [
+          'students',
+          'schedules',
+          'grades',
+          'attendance',
+          'homework',
+          'materials',
+          'tests',
+        ];
+
+        const snaps = await Promise.all(
+          collectionsWithGroupName.map((col) =>
+            db
+              .collection(col)
+              .where('texnikumId', '==', texnikumId)
+              .where('groupId', '==', id)
+              .get()
+          )
+        );
+        snaps.forEach((snap, idx) => {
+          const col = collectionsWithGroupName[idx];
+          snap.docs.forEach((d) => {
+            cascadeOps.push({
+              type: 'set',
+              collection: col,
+              id: d.id,
+              data: { groupName: groupDoc.name },
+              merge: true,
+            });
+          });
+        });
+
+        const teachersList = await listByTexnikum<Teacher>('teachers', texnikumId);
+        for (const t of teachersList) {
+          const hasGroupId = Array.isArray(t.groupIds) && t.groupIds.includes(id);
+          const hasOldName = Array.isArray(t.groupNames) && t.groupNames.includes(existing.name);
+          if (hasGroupId || hasOldName) {
+            const nextGroupIds = hasGroupId
+              ? t.groupIds
+              : [...(t.groupIds || []), id];
+            const nextGroupNames = Array.from(
+              new Set(
+                (t.groupNames || [])
+                  .map((n) => (n === existing.name ? groupDoc.name : n))
+                  .concat(hasGroupId && !hasOldName ? [groupDoc.name] : [])
+              )
+            );
+            cascadeOps.push({
+              type: 'set',
+              collection: 'teachers',
+              id: t.id,
+              data: { groupIds: nextGroupIds, groupNames: nextGroupNames },
+              merge: true,
+            });
+          }
+        }
+        await commitBatchedOps(cascadeOps);
+      }
+
       await writeAuditLog(
         texnikumId,
         session.fullName,
@@ -779,11 +1078,68 @@ app.delete(
   async (req: AuthedRequest, res: Response) => {
     try {
       const session = req.session!;
+      const texnikumId = DEFAULT_TEXNIKUM_ID;
       const existing = await getDocById<Group>('groups', req.params.id);
       if (!existing) return res.status(404).json({ success: false, error: 'Guruh topilmadi.' });
+
+      const db = getDb();
+      const studentsSnap = await db
+        .collection('students')
+        .where('texnikumId', '==', texnikumId)
+        .where('groupId', '==', req.params.id)
+        .get();
+
+      if (!studentsSnap.empty) {
+        const moveToGroupId = String(req.query.moveToGroupId || '').trim();
+        if (!moveToGroupId) {
+          return res.status(409).json({
+            success: false,
+            error: `Ushbu guruhda ${studentsSnap.size} ta o‘quvchi bor. Avval o‘quvchilarni boshqa guruhga o‘tkazing.`,
+            studentCount: studentsSnap.size,
+          });
+        }
+        if (moveToGroupId === req.params.id) {
+          return res.status(400).json({
+            success: false,
+            error: 'O‘quvchilarni o‘chirilayotgan guruhga o‘tkazib bo‘lmaydi.',
+          });
+        }
+        const targetGroup = await getDocById<Group>('groups', moveToGroupId);
+        if (!targetGroup) {
+          return res.status(404).json({
+            success: false,
+            error: 'Talabalar o‘tkaziladigan maqsadli guruh topilmadi.',
+          });
+        }
+
+        const moveOps: BatchWriteOp[] = studentsSnap.docs.map((d) => ({
+          type: 'set',
+          collection: 'students',
+          id: d.id,
+          data: {
+            groupId: targetGroup.id,
+            groupName: targetGroup.name,
+          },
+          merge: true,
+        }));
+        const targetExistingStudents = await db
+          .collection('students')
+          .where('texnikumId', '==', texnikumId)
+          .where('groupId', '==', targetGroup.id)
+          .get();
+        moveOps.push({
+          type: 'set',
+          collection: 'groups',
+          id: targetGroup.id,
+          data: { studentCount: targetExistingStudents.size + studentsSnap.size },
+          merge: true,
+        });
+        await commitBatchedOps(moveOps);
+      }
+
       await deleteDocById('groups', req.params.id);
       await writeAuditLog(
-        DEFAULT_TEXNIKUM_ID,
+        texnikumId,
         session.fullName,
         session.role,
         'GURUH_OCHIRILDI',
@@ -819,12 +1175,23 @@ app.post(
       const existing = await getDocById<Student>('students', id);
 
       const cleanLogin = body.login.trim().toLowerCase();
+      const loginOk = await assertLoginAvailable(texnikumId, cleanLogin, { studentId: id });
+      if (!loginOk) {
+        return res.status(409).json({
+          success: false,
+          error: `"${cleanLogin}" logini tizimda allaqachon mavjud. Boshqa login kiriting.`,
+        });
+      }
+
+      const groupObj = await getDocById<Group>('groups', body.groupId);
+      const resolvedGroupName = groupObj?.name || body.groupName || existing?.groupName || '';
+
       const studentDoc: Student = {
         id,
         texnikumId,
         fullName: body.fullName.trim(),
         groupId: body.groupId,
-        groupName: body.groupName || '',
+        groupName: resolvedGroupName,
         login: cleanLogin,
         phone: body.phone?.trim() || '+998',
         email: body.email?.trim() || undefined,
@@ -832,9 +1199,9 @@ app.post(
         address: body.address || undefined,
         status: body.status || 'Faol',
         averageGrade: Number(body.averageGrade ?? existing?.averageGrade ?? 0),
-        attendancePercent: Number(body.attendancePercent ?? existing?.attendancePercent ?? 100),
+        attendancePercent: Number(body.attendancePercent ?? existing?.attendancePercent ?? 0),
         notes: body.notes || undefined,
-        createdAt: existing?.createdAt || new Date().toISOString().slice(0, 10),
+        createdAt: existing?.createdAt || getTashkentToday(),
       };
 
       await saveDocById('students', id, studentDoc as unknown as Record<string, unknown>);
@@ -885,6 +1252,9 @@ app.post(
           updates.mustChangePassword = true;
         }
         await uRef.ref.set(updates, { merge: true });
+        if (studentDoc.status !== 'Faol') {
+          await deleteSessionsByUserIds([uRef.id]);
+        }
       }
 
       await writeAuditLog(
@@ -905,6 +1275,72 @@ app.post(
 );
 
 app.post(
+  '/api/students/:id/account',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const texnikumId = DEFAULT_TEXNIKUM_ID;
+      const student = await getDocById<Student>('students', req.params.id);
+      if (!student) {
+        return res.status(404).json({ success: false, error: 'O‘quvchi topilmadi.' });
+      }
+      const db = getDb();
+      const linkedSnap = await db
+        .collection('users')
+        .where('texnikumId', '==', texnikumId)
+        .where('linkedEntityId', '==', student.id)
+        .limit(1)
+        .get();
+      if (!linkedSnap.empty) {
+        return res.status(409).json({
+          success: false,
+          error: 'Ushbu o‘quvchining tizim hisobi allaqachon mavjud.',
+        });
+      }
+
+      const cleanLogin = student.login.trim().toLowerCase();
+      const loginOk = await assertLoginAvailable(texnikumId, cleanLogin, { studentId: student.id });
+      if (!loginOk) {
+        return res.status(409).json({
+          success: false,
+          error: `"${cleanLogin}" logini boshqa foydalanuvchi tomonidan band qilingan. Avval o‘quvchi loginini yangilang.`,
+        });
+      }
+
+      const tempPass = generateTempPassword(8);
+      const userDoc: UserAccount = {
+        id: `usr-${student.id}`,
+        texnikumId,
+        login: cleanLogin,
+        passwordHash: hashPassword(tempPass),
+        fullName: student.fullName,
+        role: 'student',
+        phone: student.phone,
+        email: student.email,
+        isActive: student.status === 'Faol',
+        mustChangePassword: true,
+        linkedEntityId: student.id,
+        createdAt: getTashkentToday(),
+      };
+      await saveDocById('users', userDoc.id, userDoc as unknown as Record<string, unknown>);
+      return res.json({
+        success: true,
+        generatedCredential: {
+          fullName: student.fullName,
+          groupName: student.groupName,
+          login: cleanLogin,
+          temporaryPassword: tempPass,
+          role: 'student',
+        },
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+app.post(
   '/api/students/import',
   requireAuth,
   requireRoles('admin'),
@@ -917,15 +1353,30 @@ app.post(
         return res.status(400).json({ success: false, error: 'Import uchun qatorlar topilmadi.' });
       }
 
-      const existingGroups = await listByTexnikum<Group>('groups', texnikumId);
-      const existingUsers = await listByTexnikum<UserAccount>('users', texnikumId);
-      const usedLogins = new Set(existingUsers.map((u) => u.login.toLowerCase()));
+      const [existingGroups, existingUsers, existingStudents, existingTeachers] = await Promise.all([
+        listByTexnikum<Group>('groups', texnikumId),
+        listByTexnikum<UserAccount>('users', texnikumId),
+        listByTexnikum<Student>('students', texnikumId),
+        listByTexnikum<Teacher>('teachers', texnikumId),
+      ]);
+
+      if (existingGroups.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Import qilishdan oldin kamida bitta guruh yarating.',
+        });
+      }
+
+      const usedLogins = new Set<string>([
+        ...existingUsers.map((u) => (u.login || '').toLowerCase()),
+        ...existingStudents.map((s) => (s.login || '').toLowerCase()),
+        ...existingTeachers.map((t) => (t.login || '').toLowerCase()),
+      ]);
 
       const createdStudents: Student[] = [];
       const credentials: GeneratedCredential[] = [];
-      const db = getDb();
-      const batch = db.batch();
-      const today = new Date().toISOString().slice(0, 10);
+      const batchOps: BatchWriteOp[] = [];
+      const today = getTashkentToday();
 
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i] as {
@@ -983,7 +1434,7 @@ app.post(
           email: r.email?.trim() || undefined,
           status: 'Faol',
           averageGrade: 0,
-          attendancePercent: 100,
+          attendancePercent: 0,
           createdAt: today,
         };
 
@@ -1002,8 +1453,18 @@ app.post(
           createdAt: today,
         };
 
-        batch.set(db.collection('students').doc(stdId), stdDoc);
-        batch.set(db.collection('users').doc(usrDoc.id), usrDoc);
+        batchOps.push({
+          type: 'set',
+          collection: 'students',
+          id: stdId,
+          data: stdDoc as unknown as Record<string, unknown>,
+        });
+        batchOps.push({
+          type: 'set',
+          collection: 'users',
+          id: usrDoc.id,
+          data: usrDoc as unknown as Record<string, unknown>,
+        });
         createdStudents.push(stdDoc);
         credentials.push({
           fullName,
@@ -1015,7 +1476,7 @@ app.post(
       }
 
       if (createdStudents.length > 0) {
-        await batch.commit();
+        await commitBatchedOps(batchOps);
         await writeAuditLog(
           texnikumId,
           session.fullName,
@@ -1053,9 +1514,11 @@ app.delete(
         .where('texnikumId', '==', existing.texnikumId || DEFAULT_TEXNIKUM_ID)
         .where('linkedEntityId', '==', req.params.id)
         .get();
+      const userIdsToRevoke = [`usr-${req.params.id}`, ...linkedUsers.docs.map((d) => d.id)];
       await Promise.all([
         deleteDocById('users', `usr-${req.params.id}`).catch(() => {}),
         ...linkedUsers.docs.map((d) => d.ref.delete()),
+        deleteSessionsByUserIds(userIdsToRevoke),
       ]);
       return res.json({ success: true });
     } catch (err: unknown) {
@@ -1082,6 +1545,14 @@ app.post(
       const existing = await getDocById<Teacher>('teachers', id);
 
       const cleanLogin = body.login.trim().toLowerCase();
+      const loginOk = await assertLoginAvailable(texnikumId, cleanLogin, { teacherId: id });
+      if (!loginOk) {
+        return res.status(409).json({
+          success: false,
+          error: `"${cleanLogin}" logini tizimda allaqachon mavjud. Boshqa login kiriting.`,
+        });
+      }
+
       const teacherDoc: Teacher = {
         id,
         texnikumId,
@@ -1095,7 +1566,7 @@ app.post(
         groupIds: Array.isArray(body.groupIds) ? body.groupIds : [],
         groupNames: Array.isArray(body.groupNames) ? body.groupNames : [],
         status: body.status || 'Faol',
-        createdAt: existing?.createdAt || new Date().toISOString().slice(0, 10),
+        createdAt: existing?.createdAt || getTashkentToday(),
       };
 
       await saveDocById('teachers', id, teacherDoc as unknown as Record<string, unknown>);
@@ -1132,6 +1603,23 @@ app.post(
           temporaryPassword: tempPass,
           role: 'teacher',
         };
+      } else {
+        const uRef = userSnap.docs[0];
+        const updates: Record<string, unknown> = {
+          fullName: teacherDoc.fullName,
+          login: cleanLogin,
+          phone: teacherDoc.phone,
+          email: teacherDoc.email,
+          isActive: teacherDoc.status === 'Faol',
+        };
+        if (body.password?.trim()) {
+          updates.passwordHash = hashPassword(body.password.trim());
+          updates.mustChangePassword = true;
+        }
+        await uRef.ref.set(updates, { merge: true });
+        if (teacherDoc.status !== 'Faol') {
+          await deleteSessionsByUserIds([uRef.id]);
+        }
       }
 
       await writeAuditLog(
@@ -1144,6 +1632,71 @@ app.post(
       );
 
       return res.json({ success: true, data: teacherDoc, generatedCredential });
+    } catch (err: unknown) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+app.post(
+  '/api/teachers/:id/account',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const texnikumId = DEFAULT_TEXNIKUM_ID;
+      const teacher = await getDocById<Teacher>('teachers', req.params.id);
+      if (!teacher) {
+        return res.status(404).json({ success: false, error: 'O‘qituvchi topilmadi.' });
+      }
+      const db = getDb();
+      const linkedSnap = await db
+        .collection('users')
+        .where('texnikumId', '==', texnikumId)
+        .where('linkedEntityId', '==', teacher.id)
+        .limit(1)
+        .get();
+      if (!linkedSnap.empty) {
+        return res.status(409).json({
+          success: false,
+          error: 'Ushbu o‘qituvchining tizim hisobi allaqachon mavjud.',
+        });
+      }
+
+      const cleanLogin = teacher.login.trim().toLowerCase();
+      const loginOk = await assertLoginAvailable(texnikumId, cleanLogin, { teacherId: teacher.id });
+      if (!loginOk) {
+        return res.status(409).json({
+          success: false,
+          error: `"${cleanLogin}" logini boshqa foydalanuvchi tomonidan band qilingan. Avval o‘qituvchi loginini yangilang.`,
+        });
+      }
+
+      const tempPass = generateTempPassword(8);
+      const usrDoc: UserAccount = {
+        id: `usr-${teacher.id}`,
+        texnikumId,
+        login: cleanLogin,
+        passwordHash: hashPassword(tempPass),
+        fullName: teacher.fullName,
+        role: 'teacher',
+        phone: teacher.phone,
+        email: teacher.email,
+        isActive: teacher.status === 'Faol',
+        mustChangePassword: true,
+        linkedEntityId: teacher.id,
+        createdAt: getTashkentToday(),
+      };
+      await saveDocById('users', usrDoc.id, usrDoc as unknown as Record<string, unknown>);
+      return res.json({
+        success: true,
+        generatedCredential: {
+          fullName: teacher.fullName,
+          login: cleanLogin,
+          temporaryPassword: tempPass,
+          role: 'teacher',
+        },
+      });
     } catch (err: unknown) {
       return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -1165,9 +1718,11 @@ app.delete(
         .where('texnikumId', '==', existing.texnikumId || DEFAULT_TEXNIKUM_ID)
         .where('linkedEntityId', '==', req.params.id)
         .get();
+      const userIdsToRevoke = [`usr-${req.params.id}`, ...linkedUsers.docs.map((d) => d.id)];
       await Promise.all([
         deleteDocById('users', `usr-${req.params.id}`).catch(() => {}),
         ...linkedUsers.docs.map((d) => d.ref.delete()),
+        deleteSessionsByUserIds(userIdsToRevoke),
       ]);
       return res.json({ success: true });
     } catch (err: unknown) {
@@ -1234,6 +1789,26 @@ app.post(
       const texnikumId = DEFAULT_TEXNIKUM_ID;
       const lesson = req.body as TimetableLesson;
       const id = lesson.id?.trim() || `tt-${Date.now()}`;
+
+      // Block double-booking a group in the same day + pairNumber slot
+      const db = getDb();
+      const slotSnap = await db
+        .collection('schedules')
+        .where('texnikumId', '==', texnikumId)
+        .where('groupId', '==', lesson.groupId)
+        .where('day', '==', lesson.day)
+        .where('pairNumber', '==', Number(lesson.pairNumber))
+        .get();
+
+      const conflict = slotSnap.docs.find((d) => d.id !== id);
+      if (conflict) {
+        const cData = conflict.data() as TimetableLesson;
+        return res.status(409).json({
+          success: false,
+          error: `"${lesson.groupName}" guruhi uchun ${lesson.day} ${lesson.pairNumber}-juftlikda "${cData.subjectName}" darsi allaqachon belgilangan.`,
+        });
+      }
+
       const docData: TimetableLesson = { ...lesson, id, texnikumId };
       await saveDocById('schedules', id, docData as unknown as Record<string, unknown>);
       await writeAuditLog(
@@ -1292,19 +1867,33 @@ app.post('/api/grades', requireAuth, async (req: AuthedRequest, res: Response) =
       return res.status(404).json({ success: false, error: 'Talaba topilmadi.' });
     }
 
+    const targetGroupId = body.groupId || student.groupId;
+    const assignment = await verifyTeacherAssignment(texnikumId, session, {
+      groupId: targetGroupId,
+      subjectId: body.subjectId,
+    });
+    if (!assignment.allowed) {
+      return res.status(403).json({
+        success: false,
+        error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan bo‘yicha baho qo‘ya olasiz.',
+      });
+    }
+
     const docData: GradeRecord = {
       ...body,
       id,
       texnikumId,
-      teacherId: session.linkedEntityId || body.teacherId || session.userId,
-      teacherName: session.fullName,
+      groupId: targetGroupId,
+      groupName: body.groupName || student.groupName,
+      teacherId: assignment.teacher?.id || session.linkedEntityId || session.userId,
+      teacherName: assignment.teacher?.fullName || session.fullName,
       updatedAt: new Date().toISOString(),
     };
     await saveDocById('grades', id, docData as unknown as Record<string, unknown>);
     await recalculateStudentMetricsInDb(texnikumId, body.studentId);
     await writeAuditLog(
       texnikumId,
-      session.fullName,
+      docData.teacherName,
       session.role,
       "BAHO_QO'YILDI",
       'Grades',
@@ -1326,10 +1915,23 @@ app.delete('/api/grades/:id', requireAuth, async (req: AuthedRequest, res: Respo
         error: 'Bahoni faqat vakolatli o‘qituvchi o‘chira oladi.',
       });
     }
+    const texnikumId = DEFAULT_TEXNIKUM_ID;
     const existing = await getDocById<GradeRecord>('grades', req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Baho topilmadi.' });
+
+    const assignment = await verifyTeacherAssignment(texnikumId, session, {
+      groupId: existing.groupId,
+      subjectId: existing.subjectId,
+    });
+    if (!assignment.allowed) {
+      return res.status(403).json({
+        success: false,
+        error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan bahosini o‘chira olasiz.',
+      });
+    }
+
     await deleteDocById('grades', req.params.id);
-    await recalculateStudentMetricsInDb(DEFAULT_TEXNIKUM_ID, existing.studentId);
+    await recalculateStudentMetricsInDb(texnikumId, existing.studentId);
     return res.json({ success: true });
   } catch (err: unknown) {
     return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
@@ -1343,6 +1945,7 @@ app.post(
   requireRoles('teacher', 'admin'),
   async (req: AuthedRequest, res: Response) => {
     try {
+      const session = req.session!;
       const texnikumId = DEFAULT_TEXNIKUM_ID;
       const rec = req.body as AttendanceRecord;
       const deterministicId =
@@ -1354,10 +1957,34 @@ app.post(
         return res.status(404).json({ success: false, error: 'Talaba topilmadi.' });
       }
 
+      const targetGroupId = rec.groupId || student.groupId;
+      let resolvedTeacherId = rec.teacherId;
+      let resolvedTeacherName = rec.teacherName;
+
+      if (session.role === 'teacher') {
+        const assignment = await verifyTeacherAssignment(texnikumId, session, {
+          groupId: targetGroupId,
+          subjectId: rec.subjectId,
+          allowCuratorOnly: true,
+        });
+        if (!assignment.allowed) {
+          return res.status(403).json({
+            success: false,
+            error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan bo‘yicha davomat belgilay olasiz.',
+          });
+        }
+        resolvedTeacherId = assignment.teacher?.id || session.linkedEntityId || session.userId;
+        resolvedTeacherName = assignment.teacher?.fullName || session.fullName;
+      }
+
       const docData: AttendanceRecord = {
         ...rec,
         id: deterministicId,
         texnikumId,
+        groupId: targetGroupId,
+        groupName: rec.groupName || student.groupName,
+        teacherId: resolvedTeacherId || session.userId,
+        teacherName: resolvedTeacherName || session.fullName,
         updatedAt: new Date().toISOString(),
       };
       await saveDocById('attendance', deterministicId, docData as unknown as Record<string, unknown>);
@@ -1387,14 +2014,46 @@ app.post(
         .collection('students')
         .where('texnikumId', '==', texnikumId)
         .get();
-      const validStudentIds = new Set(tenantStudentsSnap.docs.map((d) => d.id));
+      const studentMap = new Map<string, Student>();
+      tenantStudentsSnap.docs.forEach((d) => {
+        studentMap.set(d.id, { ...(d.data() as Student), id: d.id });
+      });
 
-      const batch = db.batch();
+      let enforcedTeacherId: string | undefined;
+      let enforcedTeacherName: string | undefined;
+      if (session.role === 'teacher') {
+        const checkedPairs = new Set<string>();
+        for (const rec of records) {
+          const st = studentMap.get(rec.studentId);
+          const gId = rec.groupId || st?.groupId || '';
+          const sId = rec.subjectId || '';
+          const key = `${gId}::${sId}`;
+          if (!checkedPairs.has(key)) {
+            checkedPairs.add(key);
+            const assignment = await verifyTeacherAssignment(texnikumId, session, {
+              groupId: gId,
+              subjectId: sId,
+              allowCuratorOnly: true,
+            });
+            if (!assignment.allowed) {
+              return res.status(403).json({
+                success: false,
+                error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan bo‘yicha davomat belgilay olasiz.',
+              });
+            }
+            enforcedTeacherId = assignment.teacher?.id || session.linkedEntityId || session.userId;
+            enforcedTeacherName = assignment.teacher?.fullName || session.fullName;
+          }
+        }
+      }
+
+      const batchOps: BatchWriteOp[] = [];
       const saved: AttendanceRecord[] = [];
       const now = new Date().toISOString();
 
       for (const rec of records) {
-        if (!validStudentIds.has(rec.studentId)) {
+        const st = studentMap.get(rec.studentId);
+        if (!st) {
           return res.status(404).json({
             success: false,
             error: 'Ro‘yxatda mavjud bo‘lmagan talaba aniqlandi.',
@@ -1407,13 +2066,23 @@ app.post(
           ...rec,
           id: docId,
           texnikumId,
+          groupId: rec.groupId || st.groupId,
+          groupName: rec.groupName || st.groupName,
+          teacherId: enforcedTeacherId || rec.teacherId || session.userId,
+          teacherName: enforcedTeacherName || rec.teacherName || session.fullName,
           updatedAt: now,
         };
-        batch.set(db.collection('attendance').doc(docId), docData, { merge: true });
+        batchOps.push({
+          type: 'set',
+          collection: 'attendance',
+          id: docId,
+          data: docData as unknown as Record<string, unknown>,
+          merge: true,
+        });
         saved.push(docData);
       }
 
-      await batch.commit();
+      await commitBatchedOps(batchOps);
 
       const studentIds = Array.from(new Set(saved.map((r) => r.studentId)));
       await Promise.all(studentIds.map((id) => recalculateStudentMetricsInDb(texnikumId, id)));
@@ -1441,10 +2110,32 @@ app.post(
   requireRoles('teacher', 'admin'),
   async (req: AuthedRequest, res: Response) => {
     try {
+      const session = req.session!;
       const texnikumId = DEFAULT_TEXNIKUM_ID;
       const body = req.body as JournalLessonTopic;
+      let resolvedTeacherId = body.teacherId || session.linkedEntityId || session.userId;
+
+      if (session.role === 'teacher') {
+        const assignment = await verifyTeacherAssignment(texnikumId, session, {
+          groupId: body.groupId,
+          subjectId: body.subjectId,
+        });
+        if (!assignment.allowed) {
+          return res.status(403).json({
+            success: false,
+            error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan mavzusini kirita olasiz.',
+          });
+        }
+        resolvedTeacherId = assignment.teacher?.id || session.linkedEntityId || session.userId;
+      }
+
       const id = body.id?.trim() || `top-${Date.now()}`;
-      const docData: JournalLessonTopic = { ...body, id, texnikumId };
+      const docData: JournalLessonTopic = {
+        ...body,
+        id,
+        texnikumId,
+        teacherId: resolvedTeacherId,
+      };
       await saveDocById('topics', id, docData as unknown as Record<string, unknown>);
       return res.json({ success: true, data: docData });
     } catch (err: unknown) {
@@ -1460,10 +2151,35 @@ app.post(
   requireRoles('teacher', 'admin'),
   async (req: AuthedRequest, res: Response) => {
     try {
+      const session = req.session!;
       const texnikumId = DEFAULT_TEXNIKUM_ID;
       const body = req.body as HomeworkItem;
+      let resolvedTeacherId = body.teacherId || session.linkedEntityId || session.userId;
+      let resolvedTeacherName = body.teacherName || session.fullName;
+
+      if (session.role === 'teacher') {
+        const assignment = await verifyTeacherAssignment(texnikumId, session, {
+          groupId: body.groupId,
+          subjectId: body.subjectId,
+        });
+        if (!assignment.allowed) {
+          return res.status(403).json({
+            success: false,
+            error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan bo‘yicha vazifa bera olasiz.',
+          });
+        }
+        resolvedTeacherId = assignment.teacher?.id || session.linkedEntityId || session.userId;
+        resolvedTeacherName = assignment.teacher?.fullName || session.fullName;
+      }
+
       const id = body.id?.trim() || `hw-${Date.now()}`;
-      const docData: HomeworkItem = { ...body, id, texnikumId };
+      const docData: HomeworkItem = {
+        ...body,
+        id,
+        texnikumId,
+        teacherId: resolvedTeacherId,
+        teacherName: resolvedTeacherName,
+      };
       await saveDocById('homework', id, docData as unknown as Record<string, unknown>);
       return res.json({ success: true, data: docData });
     } catch (err: unknown) {
@@ -1478,8 +2194,22 @@ app.delete(
   requireRoles('teacher', 'admin'),
   async (req: AuthedRequest, res: Response) => {
     try {
+      const session = req.session!;
+      const texnikumId = DEFAULT_TEXNIKUM_ID;
       const existing = await getDocById<HomeworkItem>('homework', req.params.id);
       if (!existing) return res.status(404).json({ success: false, error: 'Topilmadi.' });
+      if (session.role === 'teacher') {
+        const assignment = await verifyTeacherAssignment(texnikumId, session, {
+          groupId: existing.groupId,
+          subjectId: existing.subjectId,
+        });
+        if (!assignment.allowed) {
+          return res.status(403).json({
+            success: false,
+            error: 'Siz faqat o‘zingizga biriktirilgan guruh va fan vazifasini o‘chira olasiz.',
+          });
+        }
+      }
       await deleteDocById('homework', req.params.id);
       return res.json({ success: true });
     } catch (err: unknown) {
@@ -1714,9 +2444,59 @@ app.delete(
 app.post('/api/tests/:id/submit', requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const session = req.session!;
+    if (session.role !== 'student') {
+      return res.status(403).json({
+        success: false,
+        error: 'Testni faqat o‘quvchi topshira oladi.',
+      });
+    }
+
     const texnikumId = DEFAULT_TEXNIKUM_ID;
     const test = await getDocById<TestItem>('tests', req.params.id);
     if (!test) return res.status(404).json({ success: false, error: 'Test topilmadi.' });
+
+    const allStudents = await listByTexnikum<Student>('students', texnikumId);
+    const student =
+      allStudents.find((s) => s.id === session.linkedEntityId) ||
+      allStudents.find((s) => s.login.toLowerCase() === session.login.toLowerCase());
+
+    if (!student) {
+      return res.status(403).json({
+        success: false,
+        error: 'Sizning o‘quvchi profilingiz topilmadi. Administratorga murojaat qiling.',
+      });
+    }
+    if (student.groupId !== test.groupId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Bu test sizning guruhingiz uchun mo‘ljallanmagan.',
+      });
+    }
+
+    const today = getTashkentToday();
+    if (test.status !== 'Faol' || (test.startDate && today < test.startDate) || (test.endDate && today > test.endDate)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Ushbu test hozirda faol emas yoki topshirish muddati tugagan.',
+      });
+    }
+
+    const studentId = student.id;
+    const db = getDb();
+    const existingAttemptSnap = await db
+      .collection('testResults')
+      .where('texnikumId', '==', texnikumId)
+      .where('testId', '==', test.id)
+      .where('studentId', '==', studentId)
+      .limit(1)
+      .get();
+
+    if (!existingAttemptSnap.empty) {
+      return res.status(409).json({
+        success: false,
+        error: 'Siz ushbu testni allaqachon topshirgansiz. Qayta topshirish mumkin emas.',
+      });
+    }
 
     const answers = (req.body?.answers || {}) as Record<string, number>;
     let correctCount = 0;
@@ -1735,20 +2515,19 @@ app.post('/api/tests/:id/submit', requireAuth, async (req: AuthedRequest, res: R
         ? Math.round((correctCount / totalQuestions) * test.maxScore * 10) / 10
         : 0;
 
-    const studentId = session.linkedEntityId || session.userId;
     const resultId = `res-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const resultDoc: TestResultItem = {
       id: resultId,
       texnikumId,
       testId: test.id,
       studentId,
-      studentName: session.fullName,
+      studentName: student.fullName || session.fullName,
       groupId: test.groupId,
       score,
       maxScore: test.maxScore,
       percentage,
       passed: score >= test.passingScore,
-      completedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      completedAt: getTashkentTimestampMinute(),
     };
 
     await saveDocById('testResults', resultId, resultDoc as unknown as Record<string, unknown>);
@@ -1789,9 +2568,8 @@ app.post(
       const existing = await getDocById<UserAccount>('users', id);
 
       const cleanLogin = body.login.trim().toLowerCase();
-      const existingUsers = await listByTexnikum<UserAccount>('users', texnikumId);
-      const dup = existingUsers.find((u) => u.id !== id && u.login.toLowerCase() === cleanLogin);
-      if (dup) {
+      const loginOk = await assertLoginAvailable(texnikumId, cleanLogin, { userId: id });
+      if (!loginOk) {
         return res.status(409).json({ success: false, error: 'Ushbu login tizimda allaqachon mavjud.' });
       }
 
@@ -1826,11 +2604,15 @@ app.post(
         isActive: body.isActive ?? existing?.isActive ?? true,
         mustChangePassword,
         linkedEntityId: body.linkedEntityId || existing?.linkedEntityId,
-        createdAt: existing?.createdAt || new Date().toISOString().slice(0, 10),
+        createdAt: existing?.createdAt || getTashkentToday(),
         lastLogin: existing?.lastLogin,
       };
 
       await saveDocById('users', id, userDoc as unknown as Record<string, unknown>);
+      if (!userDoc.isActive) {
+        await deleteSessionsByUserIds([userDoc.id]);
+      }
+
       return res.json({
         success: true,
         data: sanitizeUserForClient(userDoc),
@@ -1885,7 +2667,10 @@ app.delete(
       if (existing.login === 'admin') {
         return res.status(403).json({ success: false, error: 'Asosiy administrator hisobini o‘chirib bo‘lmaydi.' });
       }
-      await deleteDocById('users', req.params.id);
+      await Promise.all([
+        deleteDocById('users', req.params.id),
+        deleteSessionsByUserIds([req.params.id]),
+      ]);
       return res.json({ success: true });
     } catch (err: unknown) {
       return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
@@ -1941,7 +2726,7 @@ app.get('/robots.txt', (req, res) => {
 
 app.get('/sitemap.xml', (req, res) => {
   const baseUrl = resolveBaseUrl(req);
-  const lastMod = new Date().toISOString().slice(0, 10);
+  const lastMod = getTashkentToday();
   res.type('application/xml');
   res.send(
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -1951,12 +2736,6 @@ app.get('/sitemap.xml', (req, res) => {
       `    <lastmod>${lastMod}</lastmod>\n` +
       `    <changefreq>daily</changefreq>\n` +
       `    <priority>1.0</priority>\n` +
-      `  </url>\n` +
-      `  <url>\n` +
-      `    <loc>${baseUrl}/install</loc>\n` +
-      `    <lastmod>${lastMod}</lastmod>\n` +
-      `    <changefreq>weekly</changefreq>\n` +
-      `    <priority>0.8</priority>\n` +
       `  </url>\n` +
       `</urlset>\n`
   );
@@ -1974,9 +2753,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+      res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 

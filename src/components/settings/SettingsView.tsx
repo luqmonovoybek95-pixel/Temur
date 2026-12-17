@@ -1,7 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { AppSettings, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
-import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { updateBrowserFavicon } from '../../utils/favicon';
 import {
   Settings,
@@ -10,22 +9,15 @@ import {
   ShieldCheck,
   Palette,
   Clock,
-  Download,
-  FileArchive,
-  FileCode,
   Image as ImageIcon,
   Upload,
   RotateCcw,
-  Smartphone,
-  Share,
 } from 'lucide-react';
 
 interface SettingsViewProps {
   onShowToast: ShowToastFn;
 }
 
-const ANDROID_APK_URL =
-  'https://github.com/luqmonovoybek95-pixel/Temur/releases/latest/download/texnikum.apk';
 const MAX_LOGO_BYTES = 500 * 1024;
 const MAX_LOGO_DIM = 512;
 
@@ -103,7 +95,6 @@ async function resizeAndCompressLogo(file: File): Promise<{ dataUrl: string; siz
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
-  const { isIOS } = usePWAInstall();
   const [settings, setSettings] = useState<AppSettings>(() => CollegeDataService.getSettings());
   const [isSaving, setIsSaving] = useState(false);
 
@@ -190,7 +181,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
             <span>Platforma sozlamalari</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Logotip, dars vaqtlari, jadval ranglari ma’nosi, mobil ilova hamda HTML / ZIP eksporti.
+            Logotip, dars vaqtlari va jadval ranglari ma’nosi.
           </p>
         </div>
 
@@ -275,85 +266,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onShowToast }) => {
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Asliga qaytarish</span>
             </button>
-          </div>
-        </div>
-      </div>
-
-      {/* MOBILE APP (ANDROID APK / IPHONE) CARD */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-            <Smartphone className="w-5 h-5" />
-          </div>
-          <div className="text-xs space-y-1">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Mobil ilova (Android / iPhone)
-            </h3>
-            <p className="text-slate-600 dark:text-slate-400">
-              {isIOS
-                ? 'iPhone qurilmangizda ilova sifatida o‘rnatish uchun:'
-                : 'Sirdaryo Yuridik Texnikumi rasmiy Android ilovasini yuklab oling.'}
-            </p>
-          </div>
-        </div>
-
-        {isIOS ? (
-          <div className="px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold flex items-center gap-2 shrink-0">
-            <Share className="w-4 h-4 text-blue-700 shrink-0" />
-            <span>Safari &gt; Ulashish &gt; Bosh ekranga qo‘shish</span>
-          </div>
-        ) : (
-          <a
-            href={ANDROID_APK_URL}
-            download="texnikum.apk"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            <span>Android ilovani yuklab olish</span>
-          </a>
-        )}
-      </div>
-
-      {/* HTML & ZIP Code Export Card */}
-      <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 text-white p-5 rounded-2xl border border-blue-800/40 shadow-sm space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-blue-600/30 border border-blue-400/30 flex items-center justify-center shrink-0">
-              <FileCode className="w-6 h-6 text-amber-300" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>Loyihani HTML va ZIP formatda yuklab olish</span>
-                <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-mono px-2 py-0.5 rounded-full border border-emerald-500/30">
-                  Faol
-                </span>
-              </h3>
-              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                Loyihani bitta mustaqil <strong>.html</strong> fayl sifatida (server yoki hech qanday o‘rnatishlarsiz to‘g‘ridan-to‘g‘ri brauzerda ochiladi) yoki to‘liq manba kodlari bilan <strong>.zip</strong> arxiv formatida yuklab olishingiz mumkin.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
-            <a
-              href="/download/standalone-html"
-              download="sirdaryo-yuridik-texnikumi.html"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Bitta HTML yuklab olish (.html)</span>
-            </a>
-
-            <a
-              href="/download/project-zip"
-              download="sirdaryo-yuridik-texnikumi-app.zip"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 transition-all cursor-pointer"
-            >
-              <FileArchive className="w-4 h-4" />
-              <span>ZIP Arxiv (.zip)</span>
-            </a>
           </div>
         </div>
       </div>

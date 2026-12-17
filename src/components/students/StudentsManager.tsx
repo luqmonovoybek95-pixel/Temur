@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
-import { Student, Group, Teacher, GeneratedCredential, ShowToastFn } from '../../types';
+import { Student, Group, Teacher, UserAccount, GradeRecord, AttendanceRecord, GeneratedCredential, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import { CredentialPrintModal } from '../common/CredentialPrintModal';
 import {
@@ -16,6 +17,7 @@ import {
   Layers,
   Briefcase,
   UserCheck,
+  UserPlus,
   ShieldCheck,
   Phone,
   CheckCircle2,
@@ -38,6 +40,9 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
   const [students, setStudents] = useState<Student[]>(() => CollegeDataService.getStudents());
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
   const [teachers, setTeachers] = useState<Teacher[]>(() => CollegeDataService.getTeachers());
+  const [users, setUsers] = useState<UserAccount[]>(() => CollegeDataService.getUsers());
+  const [grades, setGrades] = useState<GradeRecord[]>(() => CollegeDataService.getGrades());
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => CollegeDataService.getAttendance());
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,10 +83,23 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
       setStudents(CollegeDataService.getStudents());
       setGroups(CollegeDataService.getGroups());
       setTeachers(CollegeDataService.getTeachers());
+      setUsers(CollegeDataService.getUsers());
+      setGrades(CollegeDataService.getGrades());
+      setAttendance(CollegeDataService.getAttendance());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
+
+  const gradedStudentIds = useMemo(() => new Set(grades.map((g) => g.studentId)), [grades]);
+  const attendedStudentIds = useMemo(() => new Set(attendance.map((a) => a.studentId)), [attendance]);
+  const findLinkedUser = (s: Student) =>
+    users.find(
+      (u) =>
+        u.linkedEntityId === s.id ||
+        u.id === `usr-${s.id}` ||
+        (s.login && (u.login || '').toLowerCase() === s.login.toLowerCase())
+    );
 
   // Helper: map student to their group object
   const getStudentGroup = (groupId: string): Group | undefined => {
@@ -145,8 +163,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
         const curatorName = g?.curatorName || '';
         return (
           s.fullName.toLowerCase().includes(q) ||
-          s.login.toLowerCase().includes(q) ||
-          s.phone.toLowerCase().includes(q) ||
+          (s.login || '').toLowerCase().includes(q) ||
+          (s.phone || '').toLowerCase().includes(q) ||
           (s.groupName && s.groupName.toLowerCase().includes(q)) ||
           curatorName.toLowerCase().includes(q)
         );
@@ -198,14 +216,16 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     const cleanLogin = formData.login.trim().toLowerCase();
     const allUsers = CollegeDataService.getUsers();
     const allStudents = CollegeDataService.getStudents();
+    const allTeachers = CollegeDataService.getTeachers();
 
     const isLoginTaken =
       allStudents.some(
-        (s) => s.login.toLowerCase() === cleanLogin && (!editingStudent || s.id !== editingStudent.id)
+        (s) => (s.login || '').toLowerCase() === cleanLogin && (!editingStudent || s.id !== editingStudent.id)
       ) ||
+      allTeachers.some((t) => (t.login || '').toLowerCase() === cleanLogin) ||
       allUsers.some(
         (u) =>
-          u.login.toLowerCase() === cleanLogin &&
+          (u.login || '').toLowerCase() === cleanLogin &&
           (!editingStudent || (u.linkedEntityId !== editingStudent.id && u.id !== `usr-${editingStudent.id}`))
       );
 
@@ -245,8 +265,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
             phone: formData.phone?.trim() || '—',
             status: (formData.status as Student['status']) || 'Faol',
             averageGrade: 0,
-            attendancePercent: 100,
-            createdAt: new Date().toISOString().slice(0, 10),
+            attendancePercent: 0,
+            createdAt: getTashkentToday(),
           };
 
       if (studentPassword.trim()) {
@@ -276,10 +296,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
   };
 
   const handleResetPassword = async (student: Student) => {
-    const users = CollegeDataService.getUsers();
-    const linked = users.find(
-      (u) => u.linkedEntityId === student.id || u.login.toLowerCase() === student.login.toLowerCase()
-    );
+    const linked = findLinkedUser(student);
     if (!linked) {
       onShowToast('Ushbu talaba uchun foydalanuvchi hisobi topilmadi', 'error');
       return;
@@ -291,6 +308,17 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
       onShowToast(`"${student.fullName}" uchun yangi vaqtinchalik parol yaratildi`, 'success');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Parolni yangilashda xatolik', 'error');
+    }
+  };
+
+  const handleCreateAccount = async (student: Student) => {
+    try {
+      const cred = await CollegeDataService.createRosterAccount('student', student.id);
+      setGeneratedCredentials([cred]);
+      setIsCredentialModalOpen(true);
+      onShowToast(`"${student.fullName}" uchun tizim hisobi ochildi`, 'success');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Hisob ochishda xatolik', 'error');
     }
   };
 
@@ -342,11 +370,24 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const isCsv = file.name.toLowerCase().endsWith('.csv') || file.name.toLowerCase().endsWith('.txt');
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        let workbook: XLSX.WorkBook;
+        if (isCsv) {
+          const text = new TextDecoder('utf-8').decode(data);
+          const firstLine = text.split(/\r?\n/)[0] || '';
+          const semiCount = (firstLine.match(/;/g) || []).length;
+          const commaCount = (firstLine.match(/,/g) || []).length;
+          workbook = XLSX.read(text, {
+            type: 'string',
+            FS: semiCount > commaCount ? ';' : ',',
+          });
+        } else {
+          workbook = XLSX.read(data, { type: 'array' });
+        }
         const sheetName = workbook.SheetNames[0];
         const sheet = workbook.Sheets[sheetName];
         const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '' });
@@ -386,13 +427,13 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     const sample = [
       {
         'F.I.Sh': 'Karimov Sardorbek Akmalovich',
-        Guruh: groups[0]?.name || '12-guruh',
+        Guruh: groups[0]?.name || '1-guruh',
         Telefon: '+998 90 123 45 67',
         Login: 'sardor_karimov',
       },
       {
         'F.I.Sh': 'Toshmatova Madina Ilhomovna',
-        Guruh: groups[0]?.name || '12-guruh',
+        Guruh: groups[0]?.name || '1-guruh',
         Telefon: '+998 91 234 56 78',
         Login: '',
       },
@@ -427,6 +468,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
   const handleExportExcel = () => {
     const rows = filteredStudents.map((s, idx) => {
       const g = getStudentGroup(s.groupId);
+      const hasGrade = gradedStudentIds.has(s.id) || s.averageGrade > 0;
+      const hasAtt = attendedStudentIds.has(s.id);
       return {
         '№': idx + 1,
         'F.I.Sh': s.fullName,
@@ -436,8 +479,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
         Login: s.login,
         Telefon: s.phone,
         Holat: s.status,
-        'O‘rtacha baho': s.averageGrade,
-        'Davomat %': `${s.attendancePercent}%`,
+        'O‘rtacha baho': hasGrade ? s.averageGrade : '—',
+        'Davomat %': hasAtt ? `${s.attendancePercent}%` : '—',
       };
     });
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -455,7 +498,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Talabalar');
-    XLSX.writeFile(wb, `texnikum-talabalari-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `texnikum-talabalari-${getTashkentToday()}.xlsx`);
     onShowToast('Talabalar ro‘yxati Excel formatida yuklab olindi', 'success');
   };
 
@@ -702,6 +745,9 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                   const grp = getStudentGroup(s.groupId);
                   const courseYear = grp?.courseYear || 1;
                   const curatorName = grp?.curatorName || 'Sinf kuratori hali tayinlanmagan';
+                  const hasGrade = gradedStudentIds.has(s.id) || s.averageGrade > 0;
+                  const hasAtt = attendedStudentIds.has(s.id);
+                  const linkedUser = findLinkedUser(s);
 
                   return (
                     <tr key={s.id} className="hover:bg-blue-50/40 transition-colors">
@@ -728,7 +774,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
                       <td className="py-3 px-3.5">
                         <div className="font-bold text-slate-900">{s.groupName}</div>
-                        <div className="text-[11px] text-slate-500">{grp?.specialty || 'IT mutaxassisligi'}</div>
+                        <div className="text-[11px] text-slate-500">{grp?.specialty || 'Yurisprudensiya'}</div>
                       </td>
 
                       <td className="py-3 px-3.5">
@@ -739,11 +785,15 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        <span className="font-extrabold text-slate-900">{s.averageGrade}</span>
+                        <span className="font-extrabold text-slate-900">
+                          {hasGrade ? s.averageGrade : '—'}
+                        </span>
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        <span className="font-bold text-emerald-700">{s.attendancePercent}%</span>
+                        <span className="font-bold text-emerald-700">
+                          {hasAtt ? `${s.attendancePercent}%` : '—'}
+                        </span>
                       </td>
 
                       <td className="py-3 px-3 text-center">
@@ -760,14 +810,26 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
 
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleResetPassword(s)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
-                            title="Vaqtinchalik parolni yangilash"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                          </button>
+                          {linkedUser ? (
+                            <button
+                              type="button"
+                              onClick={() => handleResetPassword(s)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                              title="Vaqtinchalik parolni yangilash"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleCreateAccount(s)}
+                              className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Tizim hisobi ochish"
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              <span>Hisob ochish</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditModal(s)}
@@ -806,6 +868,9 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
             const grp = getStudentGroup(s.groupId);
             const courseYear = grp?.courseYear || 1;
             const curatorName = grp?.curatorName || 'Sinf kuratori hali tayinlanmagan';
+            const hasGrade = gradedStudentIds.has(s.id) || s.averageGrade > 0;
+            const hasAtt = attendedStudentIds.has(s.id);
+            const linkedUser = findLinkedUser(s);
 
             return (
               <div
@@ -862,22 +927,34 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                 <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
                   <div className="flex items-center gap-3">
                     <span className="text-slate-600">
-                      GPA: <b className="text-slate-900">{s.averageGrade}</b>
+                      GPA: <b className="text-slate-900">{hasGrade ? s.averageGrade : '—'}</b>
                     </span>
                     <span className="text-emerald-700 font-bold">
-                      Davomat: {s.attendancePercent}%
+                      Davomat: {hasAtt ? `${s.attendancePercent}%` : '—'}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleResetPassword(s)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50"
-                      title="Parolni yangilash"
-                    >
-                      <KeyRound className="w-4 h-4" />
-                    </button>
+                    {linkedUser ? (
+                      <button
+                        type="button"
+                        onClick={() => handleResetPassword(s)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50"
+                        title="Parolni yangilash"
+                      >
+                        <KeyRound className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleCreateAccount(s)}
+                        className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1"
+                        title="Hisob ochish"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>Hisob ochish</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditModal(s)}
@@ -1090,7 +1167,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onShowToast })
                 required
                 value={quickGroupName}
                 onChange={(e) => setQuickGroupName(e.target.value)}
-                placeholder="Masalan: 12-guruh yoki 13-guruh"
+                placeholder="Masalan: 1-guruh yoki 2-guruh"
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>

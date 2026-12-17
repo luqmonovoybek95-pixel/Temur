@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Group, Student, Subject, GradeRecord, AttendanceRecord } from '../../types';
 import { BarChart3, Download, Printer, TrendingUp, Award, FileSpreadsheet } from 'lucide-react';
 
@@ -32,15 +33,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
   const groupStats = groups.map((g) => {
     const gStudents = students.filter((s) => s.groupId === g.id);
     const count = gStudents.length;
+    const graded = gStudents.filter((s) => s.averageGrade > 0);
     const avgGPA =
-      count > 0
-        ? (gStudents.reduce((sum, s) => sum + s.averageGrade, 0) / count).toFixed(1)
-        : '0.0';
-    const avgAtt =
-      count > 0
-        ? Math.round(gStudents.reduce((sum, s) => sum + s.attendancePercent, 0) / count)
-        : 100;
-    return { ...g, count, avgGPA, avgAtt };
+      graded.length > 0
+        ? (graded.reduce((sum, s) => sum + s.averageGrade, 0) / graded.length).toFixed(1)
+        : '—';
+    const gAtt = attendance.filter((a) => a.groupId === g.id);
+    const avgAttDisplay =
+      gAtt.length > 0
+        ? `${Math.round(
+            (gAtt.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length /
+              gAtt.length) *
+              100
+          )}%`
+        : '—';
+    return { ...g, count, avgGPA, avgAttDisplay };
   });
 
   const subjectStats = subjects.map((subj) => {
@@ -64,8 +71,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
         Mutaxassislik: g.specialty,
         Kurator: g.curatorName,
         'Talabalar soni': g.count,
-        "O'rtacha baho (GPA)": Number(g.avgGPA),
-        "O'rtacha davomat (%)": g.avgAtt,
+        "O'rtacha baho (GPA)": g.avgGPA === '—' ? '—' : Number(g.avgGPA),
+        "O'rtacha davomat (%)": g.avgAttDisplay,
       }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(groupSheetData), 'Guruhlar');
 
@@ -107,7 +114,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
       const collegeSlug = (CollegeDataService.getSettings().collegeName || 'SIRDARYO_YT')
         .replace(/[^a-zA-Z0-9]+/g, '_')
         .slice(0, 24);
-      XLSX.writeFile(wb, `${collegeSlug}_HISOBOT_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      XLSX.writeFile(wb, `${collegeSlug}_HISOBOT_${getTashkentToday()}.xlsx`);
       onShowToast('Davomat va baholar hisoboti Excel (.xlsx) formatida yuklab olindi', 'success');
     } catch (err) {
       onShowToast(
@@ -122,7 +129,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
       ['Guruh', 'Mutaxassislik', 'Talabalar soni', 'O‘rtacha baho (GPA)', 'O‘rtacha davomat %'],
     ];
     groupStats.forEach((g) => {
-      rows.push([g.name, g.specialty, String(g.count), g.avgGPA, `${g.avgAtt}%`]);
+      rows.push([g.name, g.specialty, String(g.count), g.avgGPA, g.avgAttDisplay]);
     });
 
     const csvContent =
@@ -130,7 +137,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
       rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
     const link = document.createElement('a');
     link.href = encodeURI(csvContent);
-    link.download = `TEXNIKUM_HISOBOTI_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `TEXNIKUM_HISOBOTI_${getTashkentToday()}.csv`;
     link.click();
     onShowToast('Umumiy hisobot CSV formatida yuklab olindi', 'success');
   };
@@ -222,15 +229,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onShowToast }) => {
                   </td>
                   <td className="py-3 px-3 text-center font-black text-slate-900">
                     <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800">
-                      {g.avgGPA} / 5.0
+                      {g.avgGPA === '—' ? '—' : `${g.avgGPA} / 5.0`}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-center font-bold text-blue-900">{g.avgAtt}%</td>
+                  <td className="py-3 px-3 text-center font-bold text-blue-900">{g.avgAttDisplay}</td>
                   <td className="py-3 px-4 text-center">
                     <div className="w-full bg-slate-100 rounded-full h-2 max-w-[120px] mx-auto overflow-hidden">
                       <div
                         className="bg-emerald-600 h-2 rounded-full"
-                        style={{ width: `${Math.min(100, (Number(g.avgGPA) / 5) * 100)}%` }}
+                        style={{ width: `${Math.min(100, ((Number(g.avgGPA) || 0) / 5) * 100)}%` }}
                       />
                     </div>
                   </td>

@@ -125,6 +125,33 @@ export async function deleteDocById(collectionName: string, id: string): Promise
   await db.collection(collectionName).doc(id).delete();
 }
 
+export interface BatchWriteOp {
+  type: 'set' | 'delete';
+  collection: string;
+  id: string;
+  data?: Record<string, unknown>;
+  merge?: boolean;
+}
+
+export async function commitBatchedOps(ops: BatchWriteOp[]): Promise<void> {
+  if (ops.length === 0) return;
+  const db = getDb();
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const slice = ops.slice(i, i + CHUNK_SIZE);
+    const batch = db.batch();
+    for (const op of slice) {
+      const ref = db.collection(op.collection).doc(op.id);
+      if (op.type === 'delete') {
+        batch.delete(ref);
+      } else {
+        batch.set(ref, stripUndefined(op.data || {}), op.merge ? { merge: true } : {});
+      }
+    }
+    await batch.commit();
+  }
+}
+
 export function stripUndefined<T>(obj: T): T {
   if (Array.isArray(obj)) {
     return obj.map((item) => stripUndefined(item)) as unknown as T;

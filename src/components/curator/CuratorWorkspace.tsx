@@ -11,6 +11,7 @@ import {
   UserAccount,
 } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import {
   UserCheck,
   Users,
@@ -99,14 +100,14 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
   const totalAtt = groupAttendance.length;
   const presentCount = groupAttendance.filter((a) => a.status === 'Keldi').length;
   const absentCount = groupAttendance.filter((a) => a.status === 'Kelmadi').length;
-  const attRate = totalAtt > 0 ? Math.round((presentCount / totalAtt) * 100) : 100;
+  const attRateDisplay =
+    totalAtt > 0 ? `${Math.round((presentCount / totalAtt) * 100)}%` : '—';
 
+  const gradedStudents = groupStudents.filter((s) => s.averageGrade > 0);
   const avgGroupGPA =
-    groupStudents.length > 0
-      ? (
-          groupStudents.reduce((acc, s) => acc + s.averageGrade, 0) / groupStudents.length
-        ).toFixed(1)
-      : '0.0';
+    gradedStudents.length > 0
+      ? (gradedStudents.reduce((acc, s) => acc + s.averageGrade, 0) / gradedStudents.length).toFixed(1)
+      : '—';
 
   // Consecutive 3+ Absences Alert for Curator
   const consecutiveAlerts = useMemo(() => {
@@ -150,7 +151,7 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
         authorName: `${currentUser.fullName} (Sinf kuratori)`,
         targetRole: 'Student',
         targetGroupId: activeGroup.id,
-        date: new Date().toISOString().slice(0, 10),
+        date: getTashkentToday(),
         priority: 'Muhim',
       };
 
@@ -172,8 +173,8 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
       "O'quvchining F.I.SH": s.fullName,
       Login: s.login,
       Telefon: s.phone,
-      GPA: s.averageGrade,
-      'Davomat (%)': s.attendancePercent,
+      GPA: s.averageGrade > 0 ? s.averageGrade : '—',
+      'Davomat (%)': s.attendancePercent > 0 ? s.attendancePercent : '—',
       Holat: s.status,
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -181,7 +182,7 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, activeGroup?.name || 'Guruh');
     XLSX.writeFile(
       wb,
-      `KURATORLIK_HISOBOTI_${activeGroup?.name || 'GURUH'}_${new Date().toISOString().slice(0, 10)}.xlsx`
+      `KURATORLIK_HISOBOTI_${activeGroup?.name || 'GURUH'}_${getTashkentToday()}.xlsx`
     );
     onShowToast('Guruh hisoboti Excel (.xlsx) formatida yuklab olindi', 'success');
   };
@@ -315,7 +316,9 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">O‘rtacha GPA</span>
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
           </div>
-          <div className="text-2xl font-black text-emerald-700">{avgGroupGPA} / 5.0</div>
+          <div className="text-2xl font-black text-emerald-700">
+            {avgGroupGPA === '—' ? '—' : `${avgGroupGPA} / 5.0`}
+          </div>
           <div className="text-[10px] text-emerald-700 font-semibold mt-1">Guruh o‘zlashtirishi</div>
         </div>
 
@@ -324,7 +327,7 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Davomat foizi</span>
             <CheckSquare className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-black text-indigo-900">{attRate}%</div>
+          <div className="text-2xl font-black text-indigo-900">{attRateDisplay}</div>
           <div className="text-[10px] text-slate-500 font-semibold mt-1">
             {presentCount} kelgan / {absentCount} kelmagan
           </div>
@@ -413,11 +416,11 @@ export const CuratorWorkspace: React.FC<CuratorWorkspaceProps> = ({
                       <td className="py-3 px-3 text-slate-700">{s.phone}</td>
                       <td className="py-3 px-3 text-center">
                         <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-extrabold border border-emerald-200">
-                          {s.averageGrade}
+                          {s.averageGrade > 0 ? s.averageGrade : '—'}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-center font-bold text-slate-800">
-                        {s.attendancePercent}%
+                        {s.attendancePercent > 0 ? `${s.attendancePercent}%` : '—'}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <a

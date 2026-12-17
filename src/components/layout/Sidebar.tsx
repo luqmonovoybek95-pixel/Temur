@@ -196,11 +196,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <div className="h-full flex flex-col justify-between py-4 px-3 safe-top safe-bottom">
       <div className="space-y-6">
         {/* Mobile close button header */}
-        <div className="lg:hidden flex items-center justify-between px-2 pb-2 border-b border-slate-200">
+        <div className="lg:hidden flex items-center justify-between px-2 pb-2 border-b border-slate-200 dark:border-slate-800">
           <span className="text-xs font-extrabold uppercase text-slate-400">Menyu</span>
           <button
             onClick={onCloseMobile}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -225,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       isActive
                         ? 'bg-blue-900 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
@@ -235,7 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {item.badge && (
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
-                          isActive ? 'bg-amber-400 text-slate-950' : 'bg-blue-100 text-blue-900'
+                          isActive ? 'bg-amber-400 text-slate-950' : 'bg-blue-100 dark:bg-blue-950 text-blue-900 dark:text-blue-300'
                         }`}
                       >
                         {item.badge}
@@ -250,9 +250,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Dynamic Footer Branding Info */}
-      <div className="pt-4 border-t border-slate-200/80 px-2">
+      <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 px-2">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 p-0.5 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+          <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 p-0.5 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
             <img
               src={logoUrl || '/api/logo?v=0'}
               alt={collegeName}
@@ -260,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold text-slate-800 leading-tight truncate">{collegeName}</div>
+            <div className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight truncate">{collegeName}</div>
             <div className="text-[10px] text-slate-400">Elektron ta’lim tizimi</div>
           </div>
         </div>
@@ -270,14 +270,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <aside className="hidden lg:block w-64 xl:w-72 bg-white border-r border-slate-200/80 shrink-0 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto custom-scrollbar">
+      <aside className="hidden lg:block w-64 xl:w-72 bg-white dark:bg-slate-900 border-r border-slate-200/80 dark:border-slate-800 shrink-0 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto custom-scrollbar">
         {content}
       </aside>
 
       {isOpenMobile && (
         <div className="lg:hidden fixed inset-0 z-[60] flex">
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={onCloseMobile} />
-          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white shadow-2xl z-10 overflow-y-auto">
+          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white dark:bg-slate-900 shadow-2xl z-10 overflow-y-auto">
             {content}
           </div>
         </div>

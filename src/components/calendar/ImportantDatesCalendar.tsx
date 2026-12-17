@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ImportantDateItem, UserRole, Group, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getMonthShortAndDayFromYMD } from '../../utils/date';
 import { CalendarDays, Plus, Filter, AlertCircle, Bookmark, CheckCircle2, Flag, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 
@@ -27,7 +28,7 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
   const [dateToDelete, setDateToDelete] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
-  const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10));
+  const [newDate, setNewDate] = useState(() => getTashkentToday());
   const [newType, setNewType] = useState<'oraliq' | 'imtihon' | 'topshiriq' | 'dam_olish' | 'tadbir'>('oraliq');
   const [newTargetGroup, setNewTargetGroup] = useState<string>('all');
   const [newDesc, setNewDesc] = useState('');
@@ -44,12 +45,16 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
   const filteredDates = useMemo(() => {
     return dates
       .filter((d) => {
-        if (filterGroup !== 'all' && d.groupId && d.groupId !== filterGroup) return false;
+        if (role === 'student') {
+          if (d.groupId && (!currentGroupId || d.groupId !== currentGroupId)) return false;
+        } else if (filterGroup !== 'all' && d.groupId && d.groupId !== filterGroup) {
+          return false;
+        }
         if (filterType !== 'all' && d.type !== filterType) return false;
         return true;
       })
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [dates, filterGroup, filterType]);
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [dates, role, currentGroupId, filterGroup, filterType]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,8 +187,8 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
           filteredDates.map((item) => {
             const badge = getTypeBadge(item.type);
             const targetGroup = groups.find((g) => g.id === item.groupId);
-            const dateObj = new Date(item.date);
-            const isPast = dateObj.getTime() < new Date().setHours(0, 0, 0, 0);
+            const { monthShort, day } = getMonthShortAndDayFromYMD(item.date);
+            const isPast = item.date < getTashkentToday();
 
             return (
               <div
@@ -196,9 +201,9 @@ export const ImportantDatesCalendar: React.FC<ImportantDatesCalendarProps> = ({
                   {/* Date Block */}
                   <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 flex flex-col items-center justify-center shrink-0">
                     <span className="text-[10px] font-extrabold uppercase text-blue-700">
-                      {dateObj.toLocaleDateString('uz-UZ', { month: 'short' })}
+                      {monthShort}
                     </span>
-                    <span className="text-xl font-black leading-none">{dateObj.getDate()}</span>
+                    <span className="text-xl font-black leading-none">{day}</span>
                   </div>
 
                   <div className="space-y-1">

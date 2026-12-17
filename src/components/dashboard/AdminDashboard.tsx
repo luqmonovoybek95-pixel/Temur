@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { NavTabId } from '../layout/Sidebar';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getTashkentWeekdayName } from '../../utils/date';
 import { SytLogo } from '../common/SytLogo';
 
 interface AdminDashboardProps {
@@ -30,19 +31,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
   const displayLogoUrl = CollegeDataService.getLogoUrl();
 
   // Today in Tashkent
-  const todayWeekday = [
-    'Yakshanba',
-    'Dushanba',
-    'Seshanba',
-    'Chorshanba',
-    'Payshanba',
-    'Juma',
-    'Shanba',
-  ][new Date().getDay()];
+  const todayWeekday = getTashkentWeekdayName(0);
   const todayLessons = timetable.filter((l) => l.day === todayWeekday && l.subjectName);
 
   // Attendance rate calculation
-  const todayDate = new Date().toISOString().slice(0, 10);
+  const todayDate = getTashkentToday();
   const todayAtt = attendance.filter((a) => a.date === todayDate);
   const overallAttRate =
     attendance.length > 0
@@ -51,13 +44,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             attendance.length) *
             100
         )
-      : students.length > 0
-      ? Math.round(students.reduce((acc, s) => acc + (s.attendancePercent || 0), 0) / students.length)
-      : 0;
-  const todayRate =
+      : null;
+  const todayRateValue =
     todayAtt.length > 0
-      ? Math.round((todayAtt.filter((a) => a.status === 'Keldi').length / todayAtt.length) * 100)
+      ? Math.round((todayAtt.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length / todayAtt.length) * 100)
       : overallAttRate;
+  const todayRateDisplay = todayRateValue !== null ? `${todayRateValue}%` : '—';
 
   const groupPreviewLabel =
     groups.length > 0
@@ -211,7 +203,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             <span className="text-[10px] font-bold uppercase tracking-wider">Davomat darajasi</span>
             <CheckSquare className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-emerald-700">{todayRate}%</div>
+          <div className="text-2xl font-black text-emerald-700">{todayRateDisplay}</div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Davomat foizi</div>
         </div>
 

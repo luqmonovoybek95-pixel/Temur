@@ -1,18 +1,26 @@
 import React, { useState } from 'react';
 import { HomeworkItem, Group, Subject, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday, getTashkentDateOffset } from '../../utils/date';
+import { getTeacherAssignedScope } from '../../utils/teacherScope';
 import { Modal } from '../common/Modal';
 import { FileText, Plus, ExternalLink, Calendar, Trash2, CheckCircle2 } from 'lucide-react';
 
 interface HomeworkViewProps {
   role: UserRole;
+  currentGroupId?: string;
   currentGroupName?: string;
+  currentTeacherId?: string;
+  currentTeacherName?: string;
   onShowToast: ShowToastFn;
 }
 
 export const HomeworkView: React.FC<HomeworkViewProps> = ({
   role,
+  currentGroupId,
   currentGroupName,
+  currentTeacherId,
+  currentTeacherName,
   onShowToast,
 }) => {
   const [homeworks, setHomeworks] = useState<HomeworkItem[]>(() =>
@@ -20,31 +28,70 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   );
   const [groups, setGroups] = useState<Group[]>(() => CollegeDataService.getGroups());
   const [subjects, setSubjects] = useState<Subject[]>(() => CollegeDataService.getSubjects());
+  const [teachers, setTeachers] = useState(() => CollegeDataService.getTeachers());
+  const [timetable, setTimetable] = useState(() => CollegeDataService.getTimetable());
+
+  const actor = CollegeDataService.getCurrentUser();
+  const teacherScope = React.useMemo(() => {
+    if (role !== 'teacher') {
+      return { assignedGroups: groups, assignedSubjects: subjects };
+    }
+    return getTeacherAssignedScope({
+      groups,
+      subjects,
+      teachers,
+      timetable,
+      currentUser: actor,
+      currentTeacherId,
+      currentTeacherName,
+    });
+  }, [role, groups, subjects, teachers, timetable, actor, currentTeacherId, currentTeacherName]);
+
+  const assignableGroups = role === 'teacher' ? teacherScope.assignedGroups : groups;
+  const assignableSubjects = role === 'teacher' ? teacherScope.assignedSubjects : subjects;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [hwToDelete, setHwToDelete] = useState<string | null>(null);
   const [formData, setFormData] = useState<Partial<HomeworkItem>>({
-    groupId: groups[0]?.id || '',
-    subjectId: subjects[0]?.id || '',
+    groupId: assignableGroups[0]?.id || '',
+    subjectId: assignableSubjects[0]?.id || '',
     topic: '',
     description: '',
-    dueDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    dueDate: getTashkentDateOffset(5),
     fileAttachment: '',
   });
+
+  React.useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      groupId:
+        prev.groupId && assignableGroups.some((g) => g.id === prev.groupId)
+          ? prev.groupId
+          : assignableGroups[0]?.id || '',
+      subjectId:
+        prev.subjectId && assignableSubjects.some((s) => s.id === prev.subjectId)
+          ? prev.subjectId
+          : assignableSubjects[0]?.id || '',
+    }));
+  }, [assignableGroups, assignableSubjects]);
 
   React.useEffect(() => {
     const handleUpdate = () => {
       setHomeworks(CollegeDataService.getHomeworks());
       setGroups(CollegeDataService.getGroups());
       setSubjects(CollegeDataService.getSubjects());
+      setTeachers(CollegeDataService.getTeachers());
+      setTimetable(CollegeDataService.getTimetable());
     };
     window.addEventListener('syt-storage-update', handleUpdate);
     return () => window.removeEventListener('syt-storage-update', handleUpdate);
   }, []);
 
   const filteredHomeworks = homeworks.filter((hw) => {
-    if (role === 'student' && currentGroupName && hw.groupName !== currentGroupName) {
+    if (role === 'student') {
+      if (currentGroupId) return hw.groupId === currentGroupId;
+      if (currentGroupName) return hw.groupName === currentGroupName;
       return false;
     }
     return true;
@@ -57,24 +104,29 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
       return;
     }
 
-    const grp = groups.find((g) => g.id === formData.groupId) || groups[0];
-    const sb = subjects.find((s) => s.id === formData.subjectId) || subjects[0];
+    const grp = assignableGroups.find((g) => g.id === formData.groupId) || assignableGroups[0];
+    const sb = assignableSubjects.find((s) => s.id === formData.subjectId) || assignableSubjects[0];
     if (!grp || !sb) {
-      onShowToast('Avval guruh va fan mavjudligiga ishonch hosil qiling', 'error');
+      onShowToast('Avval sizga biriktirilgan guruh va fan mavjudligiga ishonch hosil qiling', 'error');
       return;
     }
 
-    const actor = CollegeDataService.getCurrentUser();
+    const resolvedTeacherId =
+      teacherScope.teacherEntity?.id || actor?.linkedEntityId || currentTeacherId || actor?.id || '';
+    const resolvedTeacherName =
+      teacherScope.teacherEntity?.fullName || currentTeacherName || actor?.fullName || '';
+
+    const today = getTashkentToday();
     const newItem: HomeworkItem = {
       id: `hw-${Date.now()}`,
       groupId: grp.id,
       groupName: grp.name,
       subjectId: sb.id,
       subjectName: sb.name,
-      teacherId: actor?.linkedEntityId || actor?.id || role,
-      teacherName: actor?.fullName || 'O‘qituvchi',
-      dateAssigned: new Date().toISOString().slice(0, 10),
-      dueDate: formData.dueDate || new Date().toISOString().slice(0, 10),
+      teacherId: resolvedTeacherId,
+      teacherName: resolvedTeacherName,
+      dateAssigned: today,
+      dueDate: formData.dueDate || today,
       topic: formData.topic.trim(),
       description: formData.description.trim(),
       fileAttachment: formData.fileAttachment?.trim() || undefined,
@@ -138,7 +190,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
           </div>
         ) : (
           filteredHomeworks.map((hw) => {
-            const isOverdue = new Date(hw.dueDate) < new Date();
+            const isOverdue = hw.dueDate < getTashkentToday();
 
             return (
               <div
@@ -209,7 +261,8 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                   onChange={(e) => setFormData({ ...formData, groupId: e.target.value })}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
                 >
-                  {groups.map((g) => (
+                  {assignableGroups.length === 0 && <option value="">Biriktirilgan guruh yo‘q</option>}
+                  {assignableGroups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}
                     </option>
@@ -226,7 +279,8 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                   onChange={(e) => setFormData({ ...formData, subjectId: e.target.value })}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900"
                 >
-                  {subjects.map((s) => (
+                  {assignableSubjects.length === 0 && <option value="">Biriktirilgan fan yo‘q</option>}
+                  {assignableSubjects.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>

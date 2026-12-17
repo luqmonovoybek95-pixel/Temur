@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnnouncementItem, UserRole, ShowToastFn } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentToday } from '../../utils/date';
 import { Modal } from '../common/Modal';
 import { Bell, Plus, Trash2 } from 'lucide-react';
 
@@ -48,6 +49,7 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
       return;
     }
 
+    const actor = CollegeDataService.getCurrentUser();
     const newAnn: AnnouncementItem = {
       id: `ann-${Date.now()}`,
       title: formData.title.trim(),
@@ -55,10 +57,10 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ role, onSh
       authorName:
         role === 'admin'
           ? `${collegeName} Rahbariyati`
-          : 'O‘qituvchi',
+          : actor?.fullName || '',
       authorRole: role,
       targetRole: (formData.targetRole as any) || 'All',
-      date: new Date().toISOString().slice(0, 10),
+      date: getTashkentToday(),
       priority: (formData.priority as any) || 'Muhim',
     };
 

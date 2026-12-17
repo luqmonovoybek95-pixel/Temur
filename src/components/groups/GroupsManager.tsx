@@ -51,6 +51,7 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
 
   // Delete Confirmation Modal State
   const [groupToDelete, setGroupToDelete] = useState<Group | null>(null);
+  const [targetMoveGroupId, setTargetMoveGroupId] = useState('');
 
   // Edit Modal State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -244,18 +245,30 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
 
   // 5. Guruhni o‘chirishni so‘rash (In-app modal orqali)
   const handleDeleteGroup = (g: Group) => {
+    const otherGroups = groups.filter((item) => item.id !== g.id);
+    setTargetMoveGroupId(otherGroups[0]?.id || '');
     setGroupToDelete(g);
   };
 
   const handleConfirmDelete = async () => {
     if (!groupToDelete) return;
     const name = groupToDelete.name;
+    const groupStudentCount = students.filter((s) => s.groupId === groupToDelete.id).length;
+    if (groupStudentCount > 0 && !targetMoveGroupId) {
+      onShowToast('O‘quvchilarni o‘tkazish uchun boshqa guruhni tanlang', 'error');
+      return;
+    }
     setIsSaving(true);
     try {
-      await CollegeDataService.deleteGroup(groupToDelete.id);
+      await CollegeDataService.deleteGroup(
+        groupToDelete.id,
+        groupStudentCount > 0 ? targetMoveGroupId : undefined
+      );
       setGroups(CollegeDataService.getGroups());
+      setStudents(CollegeDataService.getStudents());
       onShowToast(`"${name}" guruhi tizimdan o‘chirildi`, 'info');
       setGroupToDelete(null);
+      setTargetMoveGroupId('');
     } catch {
       // Handled by api error listener
     } finally {
@@ -518,12 +531,14 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
         {filteredGroups.map((group) => {
           const groupStudents = students.filter((s) => s.groupId === group.id);
           const count = groupStudents.length;
+          const gradedStudents = groupStudents.filter((s) => s.averageGrade > 0);
           const avgGrade =
-            count > 0
+            gradedStudents.length > 0
               ? (
-                  groupStudents.reduce((acc, s) => acc + s.averageGrade, 0) / count
+                  gradedStudents.reduce((acc, s) => acc + s.averageGrade, 0) /
+                  gradedStudents.length
                 ).toFixed(1)
-              : '0.0';
+              : '—';
 
           const hasCurator =
             group.curatorName &&
@@ -631,7 +646,9 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
                       <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
                       <span>O‘rtacha o‘zlashtirish:</span>
                     </span>
-                    <span className="font-extrabold text-emerald-700">{avgGrade} / 5.0</span>
+                    <span className="font-extrabold text-emerald-700">
+                      {avgGrade === '—' ? '—' : `${avgGrade} / 5.0`}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -695,7 +712,7 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
                 required
                 value={editFormData.name}
                 onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
-                placeholder="Masalan: 12-guruh"
+                placeholder="Masalan: 1-guruh"
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
               <span className="text-[10px] text-slate-400 mt-1 block">
@@ -827,52 +844,79 @@ export const GroupsManager: React.FC<GroupsManagerProps> = ({
       )}
 
       {/* 5. GURUHNI O‘CHIRISHNI TASDIQLASH MODALI (window.confirm o‘rniga to‘liq interaktiv in-app modal) */}
-      {groupToDelete && (
-        <Modal
-          isOpen={!!groupToDelete}
-          onClose={() => setGroupToDelete(null)}
-          title="Guruhni o‘chirishni tasdiqlang"
-        >
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2">
-              <div className="flex items-center gap-2 font-bold text-sm text-rose-800">
-                <Trash2 className="w-4 h-4 text-rose-600" />
-                <span>«{groupToDelete.name}» guruhini o‘chirish</span>
-              </div>
-              <p>
-                Haqiqatan ham <b>«{groupToDelete.name}»</b> ({groupToDelete.specialty}) guruhini tizimdan butunlay o‘chirmoqchimisiz?
-              </p>
-              {students.filter((s) => s.groupId === groupToDelete.id).length > 0 && (
-                <p className="font-semibold text-rose-700 bg-white/70 p-2 rounded-lg border border-rose-200">
-                  Diqqat: Ushbu guruhda {students.filter((s) => s.groupId === groupToDelete.id).length} nafar faol talaba mavjud!
-                </p>
-              )}
-              <p className="text-[11px] text-slate-500">
-                Ushbu amal ma’lumotlar bazasida saqlanadi va audit jurnaliga qayd etiladi.
-              </p>
-            </div>
+      {groupToDelete && (() => {
+        const deletingStudentsCount = students.filter((s) => s.groupId === groupToDelete.id).length;
+        const otherGroups = groups.filter((g) => g.id !== groupToDelete.id);
+        const blockedNoDestination = deletingStudentsCount > 0 && otherGroups.length === 0;
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setGroupToDelete(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Bekor qilish
-              </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={handleConfirmDelete}
-                className="px-5 py-2 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{isSaving ? 'O‘chirilmoqda...' : 'Ha, guruhni o‘chirish'}</span>
-              </button>
+        return (
+          <Modal
+            isOpen={!!groupToDelete}
+            onClose={() => setGroupToDelete(null)}
+            title="Guruhni o‘chirishni tasdiqlang"
+          >
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2.5">
+                <div className="flex items-center gap-2 font-bold text-sm text-rose-800">
+                  <Trash2 className="w-4 h-4 text-rose-600" />
+                  <span>«{groupToDelete.name}» guruhini o‘chirish</span>
+                </div>
+                <p>
+                  Haqiqatan ham <b>«{groupToDelete.name}»</b> ({groupToDelete.specialty}) guruhini tizimdan o‘chirmoqchimisiz?
+                </p>
+                {deletingStudentsCount > 0 && (
+                  <div className="space-y-2 bg-white/80 p-3 rounded-lg border border-rose-200">
+                    <p className="font-bold text-rose-700">
+                      Diqqat: Ushbu guruhda {deletingStudentsCount} nafar talaba mavjud!
+                    </p>
+                    {otherGroups.length === 0 ? (
+                      <p className="text-rose-700 font-semibold">
+                        Talabalarni ko‘chirish uchun boshqa guruh mavjud emas. Avval yangi guruh yarating.
+                      </p>
+                    ) : (
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          Talabalarni qaysi guruhga o‘tkazamiz?
+                        </label>
+                        <select
+                          value={targetMoveGroupId}
+                          onChange={(e) => setTargetMoveGroupId(e.target.value)}
+                          className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                        >
+                          {otherGroups.map((og) => (
+                            <option key={og.id} value={og.id}>
+                              {og.name} — {og.courseYear}-kurs ({og.specialty})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setGroupToDelete(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving || blockedNoDestination || (deletingStudentsCount > 0 && !targetMoveGroupId)}
+                  onClick={handleConfirmDelete}
+                  className="px-5 py-2 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isSaving ? 'O‘chirilmoqda...' : 'Ha, guruhni o‘chirish'}</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
     </div>
   );
 };

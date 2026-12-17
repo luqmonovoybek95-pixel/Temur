@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Lock, KeyRound } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback, Component, ErrorInfo, ReactNode } from 'react';
+import { Lock, KeyRound, AlertTriangle, RefreshCw } from 'lucide-react';
 import { UserAccount, Group } from './types';
 import { CollegeDataService } from './services/storage';
 import { apiFetch } from './services/api';
 import { updateBrowserFavicon } from './utils/favicon';
 import { LoginView } from './components/auth/LoginView';
-import { InstallPage } from './components/install/InstallPage';
 import { Navbar } from './components/layout/Navbar';
 import { Sidebar, NavTabId } from './components/layout/Sidebar';
 import { MobileNav } from './components/layout/MobileNav';
@@ -42,10 +41,51 @@ declare global {
   }
 }
 
-export default function App() {
-  const [pathname, setPathname] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.pathname : '/'
-  );
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Kutilmagan interfeys xatoligi' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[UI ERROR BOUNDARY]', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-900 dark:text-slate-100">
+          <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center space-y-4 shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h2 className="text-base font-black">Sahifani yuklashda xatolik yuz berdi</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {this.state.message || 'Iltimos, sahifani qayta yuklang.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Sahifani yangilash</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AppContent() {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
     CollegeDataService.getCurrentUser()
   );
@@ -72,22 +112,6 @@ export default function App() {
 
   const handleDismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  // Track browser route (/install vs /)
-  useEffect(() => {
-    const onPopState = () => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const navigateToPath = (targetPath: string) => {
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
-    }
-    setPathname(targetPath);
   };
 
   // Initial server session verification (httpOnly cookie)
@@ -160,7 +184,7 @@ export default function App() {
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.href = canonicalUrl;
-  }, [pathname]);
+  }, []);
 
   // Sync dynamic browser favicon whenever college logo version changes
   useEffect(() => {
@@ -172,7 +196,9 @@ export default function App() {
   const handleLoginSuccess = (user: UserAccount) => {
     setCurrentUser(user);
     setCurrentTab('dashboard');
-    navigateToPath('/');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+    }
     showToast(`Xush kelibsiz, ${user.fullName}!`, 'success');
   };
 
@@ -234,13 +260,9 @@ export default function App() {
     [currentUser, showToast]
   );
 
-  // Android Hardware Back Button Bridge
+  // Hardware Back Button Bridge
   useEffect(() => {
     window.__sytGoBack = () => {
-      if (pathname === '/install') {
-        navigateToPath('/');
-        return true;
-      }
       if (isMobileSidebarOpen) {
         setIsMobileSidebarOpen(false);
         return true;
@@ -259,14 +281,14 @@ export default function App() {
     return () => {
       delete window.__sytGoBack;
     };
-  }, [pathname, isMobileSidebarOpen, currentTab, currentUser]);
+  }, [isMobileSidebarOpen, currentTab, currentUser]);
 
   const activeStudentEntity = useMemo(() => {
     if (currentUser?.role !== 'student') return undefined;
     const allStudents = CollegeDataService.getStudents();
     return (
       allStudents.find((s) => s.id === currentUser.linkedEntityId) ||
-      allStudents.find((s) => s.login.toLowerCase() === currentUser.login.toLowerCase()) ||
+      allStudents.find((s) => (s.login || '').toLowerCase() === (currentUser.login || '').toLowerCase()) ||
       allStudents.find((s) => s.id === currentUser.id)
     );
   }, [currentUser, syncVersion]);
@@ -303,17 +325,6 @@ export default function App() {
     }
   };
 
-  // Public /install route (accessible without login)
-  if (pathname === '/install') {
-    return (
-      <>
-        <OfflineBanner />
-        <InstallPage onBackToLogin={() => navigateToPath('/')} />
-        <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
-      </>
-    );
-  }
-
   if (isBooting) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6">
@@ -329,10 +340,7 @@ export default function App() {
     return (
       <>
         <OfflineBanner />
-        <LoginView
-          onSuccess={handleLoginSuccess}
-          onOpenInstallPage={() => navigateToPath('/install')}
-        />
+        <LoginView onSuccess={handleLoginSuccess} />
         <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
       </>
     );
@@ -361,6 +369,8 @@ export default function App() {
           <TimetableTable
             role={currentUser.role}
             currentUserName={currentUser.fullName}
+            currentStudentGroupId={activeStudentEntity?.groupId}
+            currentTeacherId={currentUser.linkedEntityId}
             onShowToast={showToast}
           />
         );
@@ -369,8 +379,10 @@ export default function App() {
         return (
           <ElectronicJournal
             role={currentUser.role}
+            currentTeacherId={currentUser.linkedEntityId}
             currentTeacherName={currentUser.fullName}
             currentStudentId={activeStudentId}
+            currentStudentGroupId={activeStudentEntity?.groupId}
             onShowToast={showToast}
           />
         );
@@ -380,6 +392,8 @@ export default function App() {
           <AttendanceView
             role={currentUser.role}
             currentStudentId={activeStudentId}
+            currentTeacherId={currentUser.linkedEntityId}
+            currentTeacherName={currentUser.fullName}
             onShowToast={showToast}
           />
         );
@@ -389,6 +403,8 @@ export default function App() {
           <GradesView
             role={currentUser.role}
             currentStudentId={activeStudentId}
+            currentTeacherId={currentUser.linkedEntityId}
+            currentTeacherName={currentUser.fullName}
             onShowToast={showToast}
           />
         );
@@ -406,7 +422,10 @@ export default function App() {
         return (
           <HomeworkView
             role={currentUser.role}
-            currentGroupName={activeStudentEntity?.groupName || allGroups[0]?.name || 'Guruh'}
+            currentGroupId={activeStudentEntity?.groupId}
+            currentGroupName={activeStudentEntity?.groupName || ''}
+            currentTeacherId={currentUser.linkedEntityId}
+            currentTeacherName={currentUser.fullName}
             onShowToast={showToast}
           />
         );
@@ -416,6 +435,7 @@ export default function App() {
           <MaterialsManager
             role={currentUser.role}
             currentUserName={currentUser.fullName}
+            currentTeacherId={currentUser.linkedEntityId}
             currentStudentGroupId={activeStudentEntity?.groupId}
             onShowToast={showToast}
           />
@@ -433,17 +453,22 @@ export default function App() {
 
       case 'group_detail': {
         let targetGroup = selectedGroupForDetail;
-        if (!targetGroup) {
-          if (currentUser.role === 'student') {
-            targetGroup = allGroups.find((g) => g.id === activeStudentEntity?.groupId) || allGroups[0];
-          } else {
-            targetGroup = allGroups[0];
-          }
+        if (currentUser.role === 'student') {
+          targetGroup = activeStudentEntity?.groupId
+            ? allGroups.find((g) => g.id === activeStudentEntity.groupId) || null
+            : null;
+        } else if (!targetGroup) {
+          targetGroup = allGroups[0] || null;
         }
         if (!targetGroup) {
           return (
-            <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-500">
-              Guruh ma’lumotlari topilmadi
+            <div className="bg-white dark:bg-slate-900 p-8 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-2">
+              <div className="text-sm font-black text-slate-900 dark:text-white">
+                Guruhga biriktirilmagan
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Siz hozircha biror o‘quv guruhiga biriktirilmagansiz. Administratorga murojaat qiling.
+              </p>
             </div>
           );
         }
@@ -470,7 +495,13 @@ export default function App() {
         );
 
       case 'dates':
-        return <ImportantDatesCalendar role={currentUser.role} onShowToast={showToast} />;
+        return (
+          <ImportantDatesCalendar
+            role={currentUser.role}
+            currentGroupId={activeStudentEntity?.groupId}
+            onShowToast={showToast}
+          />
+        );
 
       case 'students':
         return <StudentsManager onShowToast={showToast} />;
@@ -528,7 +559,6 @@ export default function App() {
         onOpenAnnouncements={() => handleSelectTab('announcements')}
         collegeName={displayCollegeName}
         logoUrl={displayLogoUrl}
-        onOpenInstallPage={() => navigateToPath('/install')}
       />
 
       <div className="flex-1 flex w-full">
@@ -623,5 +653,13 @@ export default function App() {
 
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
   );
 }

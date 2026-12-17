@@ -34,7 +34,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
       >
         <LayoutDashboard
           className={`w-5 h-5 ${
-            currentTab === homeTab ? 'text-blue-900 stroke-[2.5]' : 'text-slate-500'
+            currentTab === homeTab ? 'text-blue-900 dark:text-blue-400 stroke-[2.5]' : 'text-slate-500 dark:text-slate-400'
           }`}
         />
         <span className="leading-none">Bosh sahifa</span>
@@ -47,12 +47,12 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         className={`flex-1 min-h-[50px] flex flex-col items-center justify-center gap-1 py-1 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
           currentTab === 'timetable'
             ? 'text-blue-900 dark:text-blue-400 bg-blue-50/90 dark:bg-blue-950 font-black shadow-2xs'
-            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 active:scale-95'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white active:scale-95'
         }`}
       >
         <CalendarDays
           className={`w-5 h-5 ${
-            currentTab === 'timetable' ? 'text-blue-900 stroke-[2.5]' : 'text-slate-500'
+            currentTab === 'timetable' ? 'text-blue-900 dark:text-blue-400 stroke-[2.5]' : 'text-slate-500 dark:text-slate-400'
           }`}
         />
         <span className="leading-none">Jadval</span>
@@ -65,12 +65,12 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         className={`flex-1 min-h-[50px] flex flex-col items-center justify-center gap-1 py-1 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
           currentTab === 'journal'
             ? 'text-blue-900 dark:text-blue-400 bg-blue-50/90 dark:bg-blue-950 font-black shadow-2xs'
-            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 active:scale-95'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white active:scale-95'
         }`}
       >
         <BookOpenCheck
           className={`w-5 h-5 ${
-            currentTab === 'journal' ? 'text-blue-900 stroke-[2.5]' : 'text-slate-500'
+            currentTab === 'journal' ? 'text-blue-900 dark:text-blue-400 stroke-[2.5]' : 'text-slate-500 dark:text-slate-400'
           }`}
         />
         <span className="leading-none">Jurnal</span>
@@ -83,10 +83,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         className={`flex-1 min-h-[50px] flex flex-col items-center justify-center gap-1 py-1 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
           !['dashboard', 'timetable', 'journal'].includes(currentTab)
             ? 'text-blue-900 dark:text-blue-400 bg-blue-50/90 dark:bg-blue-950 font-black shadow-2xs'
-            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 active:scale-95'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white active:scale-95'
         }`}
       >
-        <Menu className="w-5 h-5 text-slate-500" />
+        <Menu className="w-5 h-5 text-slate-500 dark:text-slate-400" />
         <span className="leading-none">Barchasi</span>
       </button>
     </nav>

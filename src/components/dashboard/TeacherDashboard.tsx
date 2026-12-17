@@ -10,6 +10,7 @@ import {
 import { NavTabId } from '../layout/Sidebar';
 import { UserAccount } from '../../types';
 import { CollegeDataService } from '../../services/storage';
+import { getTashkentWeekdayName } from '../../utils/date';
 import { SytLogo } from '../common/SytLogo';
 
 interface TeacherDashboardProps {
@@ -27,25 +28,22 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const groups = CollegeDataService.getGroups();
   const attendance = CollegeDataService.getAttendance();
 
+  const teachers = CollegeDataService.getTeachers();
+
   const displayCollegeName = settings.collegeName || 'Sirdaryo Yuridik Texnikumi';
   const displayLogoUrl = CollegeDataService.getLogoUrl();
 
-  const todayWeekday = [
-    'Yakshanba',
-    'Dushanba',
-    'Seshanba',
-    'Chorshanba',
-    'Payshanba',
-    'Juma',
-    'Shanba',
-  ][new Date().getDay()];
-
+  const todayWeekday = getTashkentWeekdayName(0);
   const nameLower = currentUser.fullName.toLowerCase();
+  const teacherEntity =
+    teachers.find((t) => t.id === currentUser.linkedEntityId) ||
+    teachers.find((t) => t.login.toLowerCase() === currentUser.login.toLowerCase());
+  const effectiveTeacherId = teacherEntity?.id || currentUser.linkedEntityId || currentUser.id;
 
   // Lessons taught by this teacher
   const myLessonsAll = timetable.filter(
     (l) =>
-      l.teacherId === currentUser.linkedEntityId ||
+      l.teacherId === effectiveTeacherId ||
       l.teacherName.toLowerCase().includes(nameLower) ||
       (l.splitSecondaryTeacher && l.splitSecondaryTeacher.toLowerCase().includes(nameLower))
   );
@@ -53,31 +51,37 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   const curatedGroups = groups.filter(
     (g) =>
-      g.curatorTeacherId === currentUser.linkedEntityId ||
+      g.curatorTeacherId === effectiveTeacherId ||
       (g.curatorName &&
         (g.curatorName.toLowerCase().includes(nameLower) ||
           nameLower.includes(g.curatorName.toLowerCase())))
   );
 
-  // Unique groups taught or curated by this teacher
+  // Unique groups assigned, taught, or curated by this teacher
   const myGroupIds = Array.from(
-    new Set([...myLessonsAll.map((l) => l.groupId), ...curatedGroups.map((g) => g.id)])
+    new Set([
+      ...(teacherEntity?.groupIds || []),
+      ...myLessonsAll.map((l) => l.groupId),
+      ...curatedGroups.map((g) => g.id),
+    ])
   ).filter(Boolean);
   const myGroups = groups.filter((g) => myGroupIds.includes(g.id));
 
   // Real attendance % for this teacher's groups
   const myAttRecords =
-    myGroupIds.length > 0
-      ? attendance.filter((a) => myGroupIds.includes(a.groupId))
-      : attendance;
-  const attRate =
+    myGroupIds.length > 0 ? attendance.filter((a) => myGroupIds.includes(a.groupId)) : [];
+  const attRateDisplay =
     myAttRecords.length > 0
-      ? Math.round(
+      ? `${Math.round(
           (myAttRecords.filter((a) => a.status === 'Keldi' || a.status === 'Sababli').length /
             myAttRecords.length) *
             100
-        )
-      : 0;
+        )}%`
+      : '—';
+
+  const myHomeworks = homeworks.filter(
+    (h) => myGroupIds.includes(h.groupId) || h.teacherId === effectiveTeacherId
+  );
 
   // 3+ consecutive absence alerts for curated groups
   const curatorAbsenceAlerts = curatedGroups.flatMap((g) =>
@@ -204,7 +208,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Davomat nazorati</span>
             <CheckSquare className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-black text-indigo-700">{attRate}%</div>
+          <div className="text-2xl font-black text-indigo-700">{attRateDisplay}</div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">O‘rtacha qatnashish</div>
         </div>
 
@@ -216,7 +220,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Faol vazifalar</span>
             <FileText className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="text-2xl font-black text-amber-600">{homeworks.length} ta</div>
+          <div className="text-2xl font-black text-amber-600">{myHomeworks.length} ta</div>
           <div className="text-[10px] text-slate-500 font-medium mt-1">Berilgan topshiriqlar</div>
         </div>
       </div>
